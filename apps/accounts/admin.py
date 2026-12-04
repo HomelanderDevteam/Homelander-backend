@@ -1,4 +1,6 @@
 import os
+from django.http import HttpRequest
+from typing import cast
 
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
@@ -8,10 +10,16 @@ from django.core.exceptions import PermissionDenied
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.urls import path, reverse
-from django.utils import timezone
+
 from django.utils.html import format_html
 
-from .models import KYCDocument, KYCSubmission, User
+from .models import(
+    KYCDocument,
+    KYCSubmission,
+    User,
+    AgentApplication,
+    OwnerApplication,
+)
 
 
 
@@ -129,12 +137,29 @@ class KYCSubmissionAdmin(admin.ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return False
 
-    def save_model(self, request, obj, form, change):
+    def save_model(self, request: HttpRequest, obj: KYCSubmission, form, change):
         if change and "status" in form.changed_data:
-            obj.reviewed_by = request.user
-            obj.reviewed_at = timezone.now()
-        super().save_model(request, obj, form, change)
+            if obj.status == KYCSubmission.Status.PENDING:
+                raise PermissionDenied(
+                    "A reviewed KYC submission cannot be returned to pending."
+                )
 
+            from . import services
+
+            if not request.user.is_authenticated:
+                raise PermissionDenied
+
+            reviewer = cast(User, request.user)
+
+            services.review_kyc(
+                submission_id=obj.pk,
+                reviewer=reviewer,
+                decision=obj.status,
+                rejection_reason=obj.rejection_reason,
+            )
+            return
+
+        super().save_model(request, obj, form, change)
     def get_urls(self):
         custom = [
             path("document/<uuid:doc_id>/",
@@ -148,3 +173,158 @@ class KYCSubmissionAdmin(admin.ModelAdmin):
             raise PermissionDenied
         doc = get_object_or_404(KYCDocument, pk=doc_id)
         return FileResponse(doc.document.open("rb"), filename=os.path.basename(doc.document.name))
+@admin.register(AgentApplication)
+class AgentApplicationAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "applicant",
+        "country",
+        "state",
+        "status",
+        "submitted_at",
+        "reviewed_by",
+    )
+
+    list_filter = ("status", "country", "state", "submitted_at")
+
+    search_fields = (
+        "user__email",
+        "user__first_name",
+        "user__last_name",
+        "user__phone_number",
+    )
+
+    ordering = ("-submitted_at",)
+
+    fields = (
+        "user",
+        "experience",
+        "application_details",
+        "country",
+        "state",
+        "postal_code",
+        "status",
+        "rejection_reason",
+        "reviewed_by",
+        "reviewed_at",
+        "submitted_at",
+    )
+
+    readonly_fields = (
+        "user",
+        "reviewed_by",
+        "reviewed_at",
+        "submitted_at",
+    )
+
+    @admin.display(description="Applicant")
+    def applicant(self, obj):
+        return obj.user.full_name or obj.user.email
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(
+                self,
+                request: HttpRequest,
+                obj: AgentApplication,
+                form,
+                change,
+        ):
+        if change and "status" in form.changed_data:
+            if obj.status == AgentApplication.Status.PENDING:
+                raise PermissionDenied(
+                    "A reviewed application cannot be returned to pending."
+                )
+
+            from . import services
+
+            reviewer = cast(User, request.user)
+
+            services.review_agent_application(
+                application_id=obj.pk,
+                reviewer=reviewer,
+                decision=obj.status,
+                rejection_reason=obj.rejection_reason,
+            )
+            return
+
+        super().save_model(request, obj, form, change)
+
+@admin.register(OwnerApplication)
+class OwnerApplicationAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "applicant",
+        "status",
+        "submitted_at",
+        "reviewed_by",
+    )
+
+    list_filter = ("status", "submitted_at")
+
+    search_fields = (
+        "user__email",
+        "user__first_name",
+        "user__last_name",
+        "user__phone_number",
+    )
+
+    ordering = ("-submitted_at",)
+
+    fields = (
+        "user",
+        "application_details",
+        "status",
+        "rejection_reason",
+        "reviewed_by",
+        "reviewed_at",
+        "submitted_at",
+    )
+
+    readonly_fields = (
+        "user",
+        "reviewed_by",
+        "reviewed_at",
+        "submitted_at",
+    )
+
+    @admin.display(description="Applicant")
+    def applicant(self, obj):
+        return obj.user.full_name or obj.user.email
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def save_model(
+                self,
+                request: HttpRequest,
+                obj: OwnerApplication,
+                form,
+                change,
+        ):
+        if change and "status" in form.changed_data:
+            if obj.status == OwnerApplication.Status.PENDING:
+                raise PermissionDenied(
+                    "A reviewed application cannot be returned to pending."
+                )
+
+            from . import services
+
+            reviewer = cast(User, request.user)
+
+            services.review_owner_application(
+                application_id=obj.pk,
+                reviewer=reviewer,
+                decision=obj.status,
+                rejection_reason=obj.rejection_reason,
+            )
+            return
+
+        super().save_model(request, obj, form, change)

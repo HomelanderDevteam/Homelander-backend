@@ -12,6 +12,7 @@ from django.conf import settings
 from django.contrib.auth.models import update_last_login
 from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 
 from google.auth.exceptions import GoogleAuthError
 from google.auth.transport import requests as google_requests
@@ -35,8 +36,20 @@ from .exceptions import (
     DuplicateAccount,
     InvalidCredentials,
     KYCAlreadyActive,
+    KYCSubmissionNotFound,
+    KYCAlreadyReviewed,
+    ApplicationAlreadyActive,
+    ApplicationNotFound,
+    ApplicationAlreadyReviewed,
+    KYCApprovalRequired,
 )
-from .models import KYCDocument, KYCSubmission, User
+from .models import (
+    AgentApplication,
+    OwnerApplication,
+    KYCDocument,
+    KYCSubmission,
+    User,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +102,7 @@ def login_user(*, email, password):
         logger.warning("Login blocked: inactive user %s", user.id)
         raise AccountDisabled()
 
-    update_last_login(None, user)
+    update_last_login(User, user)
     logger.info("User logged in: %s", user.id)
 
     return user, issue_tokens_for_user(user)
@@ -147,8 +160,236 @@ def submit_kyc(*, user, documents):
         raise KYCAlreadyActive()
     logger.info("KYC submitted: %s by user %s", submission.submission_reference, user.id)
     return submission
+def review_kyc(
+    *,
+    submission_id,
+    reviewer: User,
+    decision: str,
+    rejection_reason: str | None = None,
+) -> KYCSubmission:
+    """
+    Approve or reject a pending KYC submission.
+    """
+
+    if decision not in (
+        KYCSubmission.Status.APPROVED,
+        KYCSubmission.Status.REJECTED,
+    ):
+        raise ValidationError({
+            "decision": "Decision must be APPROVED or REJECTED."
+        })
+
+    if decision == KYCSubmission.Status.REJECTED:
+        rejection_reason = (rejection_reason or "").strip()
+
+        if not rejection_reason:
+            raise ValidationError({
+                "rejection_reason": "A reason is required when rejecting KYC."
+            })
+    else:
+        rejection_reason = ""
+
+    with transaction.atomic():
+        try:
+            submission: KYCSubmission = (
+                KYCSubmission.objects
+                .select_for_update()
+                .get(pk=submission_id)
+            )
+        except KYCSubmission.DoesNotExist:
+            raise KYCSubmissionNotFound()
+
+        if submission.status != KYCSubmission.Status.PENDING:
+            raise KYCAlreadyReviewed()
+
+        submission.status = decision
+        submission.reviewed_by = reviewer
+        submission.reviewed_at = timezone.now()
+        submission.rejection_reason = rejection_reason
+
+        submission.save()
+
+    logger.info(
+        "KYC %s: submission %s reviewed by user %s",
+        decision,
+        submission.submission_reference,
+        reviewer.pk,
+    )
+
+    return submission
+
+def submit_agent_application(*, user, **fields):
+    """Submit an agent application after verifying approved KYC."""
+
+    if not KYCSubmission.objects.filter(
+        user=user,
+        status=KYCSubmission.Status.APPROVED,
+    ).exists():
+        raise KYCApprovalRequired()
+
+    active = AgentApplication.objects.filter(
+        user=user,
+        status__in=[
+            AgentApplication.Status.PENDING,
+            AgentApplication.Status.APPROVED,
+        ],
+    )
+
+    if active.exists():
+        raise ApplicationAlreadyActive()
+
+    try:
+        with transaction.atomic():
+            application = AgentApplication.objects.create(
+                user=user,
+                **fields,
+            )
+    except IntegrityError:
+        raise ApplicationAlreadyActive()
+
+    logger.info(
+        "Agent application submitted: %s by user %s",
+        application.id,
+        user.id,
+    )
+
+    return application
 
 
+def submit_owner_application(*, user, **fields):
+    """Submit an owner application after verifying approved KYC."""
+
+    if not KYCSubmission.objects.filter(
+        user=user,
+        status=KYCSubmission.Status.APPROVED,
+    ).exists():
+        raise KYCApprovalRequired()
+
+    active = OwnerApplication.objects.filter(
+        user=user,
+        status__in=[
+            OwnerApplication.Status.PENDING,
+            OwnerApplication.Status.APPROVED,
+        ],
+    )
+
+    if active.exists():
+        raise ApplicationAlreadyActive()
+
+    try:
+        with transaction.atomic():
+            application = OwnerApplication.objects.create(
+                user=user,
+                **fields,
+            )
+    except IntegrityError:
+        raise ApplicationAlreadyActive()
+
+    logger.info(
+        "Owner application submitted: %s by user %s",
+        application.id,
+        user.id,
+    )
+
+    return application
+def _review_application(
+    *,
+    model,
+    application_id,
+    reviewer,
+    decision,
+    rejection_reason=None,
+):
+    """Shared review logic for agent and owner applications."""
+
+    if decision not in ("APPROVED", "REJECTED"):
+        raise ValidationError({
+            "decision": "Decision must be APPROVED or REJECTED."
+        })
+
+    if decision == "REJECTED":
+        rejection_reason = (rejection_reason or "").strip()
+
+        if not rejection_reason:
+            raise ValidationError({
+                "rejection_reason": "A reason is required when rejecting an application."
+            })
+    else:
+        rejection_reason = ""
+
+    with transaction.atomic():
+        try:
+            application = (
+                model.objects
+                .select_for_update()
+                .get(pk=application_id)
+            )
+        except model.DoesNotExist:
+            raise ApplicationNotFound()
+
+        if application.user_id == reviewer.pk:
+            raise PermissionDenied(
+                "You cannot review your own application."
+            )
+
+        if application.status != model.Status.PENDING:
+            raise ApplicationAlreadyReviewed()
+
+        application.status = decision
+        application.reviewed_by = reviewer
+        application.reviewed_at = timezone.now()
+        application.rejection_reason = rejection_reason
+
+        application.save(
+            update_fields=[
+                "status",
+                "reviewed_by",
+                "reviewed_at",
+                "rejection_reason",
+            ]
+        )
+
+    logger.info(
+        "%s application %s reviewed as %s by user %s",
+        model.__name__,
+        application.id,
+        decision,
+        reviewer.pk,
+    )
+
+    return application
+
+
+def review_agent_application(
+    *,
+    application_id,
+    reviewer,
+    decision,
+    rejection_reason=None,
+):
+    return _review_application(
+        model=AgentApplication,
+        application_id=application_id,
+        reviewer=reviewer,
+        decision=decision,
+        rejection_reason=rejection_reason,
+    )
+
+
+def review_owner_application(
+    *,
+    application_id,
+    reviewer,
+    decision,
+    rejection_reason=None,
+):
+    return _review_application(
+        model=OwnerApplication,
+        application_id=application_id,
+        reviewer=reviewer,
+        decision=decision,
+        rejection_reason=rejection_reason,
+    )
 def verify_google_id_token(token):
     """
     Verify the Google ID token and return its claims.
@@ -203,7 +444,7 @@ def google_authenticate(*, token, phone_number=None):
         if not user.is_active:
             raise PermissionDenied("This account has been disabled.")
 
-        update_last_login(None, user)
+        update_last_login(User, user)
         logger.info("User logged in with Google: %s", user.id)
 
         return user, issue_tokens_for_user(user)
@@ -272,7 +513,7 @@ def google_authenticate(*, token, phone_number=None):
     if not user.is_active:
         raise PermissionDenied("This account has been disabled.")
 
-    update_last_login(None, user)
+    update_last_login(User, user)
     logger.info("New user registered with Google: %s", user.id)
 
     return user, issue_tokens_for_user(user)

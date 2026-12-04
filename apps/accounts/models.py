@@ -84,23 +84,25 @@ class User(AbstractBaseUser, PermissionsMixin):
             self.phone_number = None
 
 
-def save(self, *args, **kwargs):
-    self.email = _clean_email(self.email)
 
-    if not self.email:
-        raise ValidationError({
-            "email": "An email address is required."
-        })
+    def save(self, *args, **kwargs):
+        self.email = _clean_email(self.email)
 
-    if self.phone_number:
-        try:
-            self.phone_number = normalize_phone(self.phone_number)
-        except ValueError as exc:
-            raise ValidationError({"phone_number": str(exc)})
-    else:
-        self.phone_number = None
+        if not self.email:
+            raise ValidationError({
+                "email": "An email address is required."
+            })
 
-    super().save(*args, **kwargs)
+        if self.phone_number:
+            try:
+                self.phone_number = normalize_phone(self.phone_number)
+            except ValueError as exc:
+                raise ValidationError({"phone_number": str(exc)})
+        else:
+            self.phone_number = None
+
+        super().save(*args, **kwargs)
+
 
 def kyc_upload_path(instance, filename):
     ext = os.path.splitext(filename)[1].lower()
@@ -179,4 +181,117 @@ class KYCDocument(models.Model):
     class Meta:
         db_table = "kyc_documents"
 
+class AgentApplication(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        APPROVED = "APPROVED", "Approved"
+        REJECTED = "REJECTED", "Rejected"
+
+    id = models.UUIDField(
+        primary_key=True,
+        default=uuid.uuid4,
+        editable=False,
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="agent_applications",
+    )
+    experience = models.TextField(null=True, blank=True)
+    application_details = models.TextField(null=True, blank=True)
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+    submitted_at = models.DateTimeField(default=timezone.now)
+    country = models.CharField(max_length=30)
+    state = models.CharField(max_length=30)
+    postal_code = models.CharField(max_length=30)
+    reviewed_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="agent_application_reviews",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = "agent_applications"
+        ordering = ["-submitted_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user"],
+                condition=models.Q(status__in=["PENDING", "APPROVED"]),
+                name="one_active_agent_application_per_user",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    status__in=["PENDING", "APPROVED", "REJECTED"]
+                ),
+                name="agent_application_status_valid",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Agent application - {self.user.email} ({self.status})"
+
+
+class OwnerApplication(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "Pending"
+        APPROVED = "APPROVED", "Approved"
+        REJECTED = "REJECTED", "Rejected"
+
+    id = models.UUIDField(
+        primary_key=True,
+        default=uuid.uuid4,
+        editable=False,
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="owner_applications",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+    application_details = models.TextField(
+        null=True,
+        blank=True,
+    )
+    submitted_at = models.DateTimeField(default=timezone.now)
+    reviewed_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="owner_application_reviews",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    rejection_reason = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = "owner_applications"
+        ordering = ["-submitted_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user"],
+                condition=models.Q(status__in=["PENDING", "APPROVED"]),
+                name="one_active_owner_application_per_user",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    status__in=["PENDING", "APPROVED", "REJECTED"]
+                ),
+                name="owner_application_status_valid",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Owner application - {self.user.email} ({self.status})"
 
