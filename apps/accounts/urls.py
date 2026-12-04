@@ -11,7 +11,18 @@ urlpatterns = [
     path("token/refresh/", views.RefreshView.as_view(), name="token-refresh"),
     path("me/", views.MeView.as_view(), name="me"),
     path("password/change/", views.ChangePasswordView.as_view(), name="password-change"),
-    path("kyc/", views.KYCView.as_view(), name="kyc"),
-    path("google/", views.GoogleAuthView.as_view(), name="google-auth"),
+path("kyc/", views.KYCView.as_view(), name="kyc"),
 
+path(
+    "kyc/admin/pending/",
+    views.KYCAdminPendingListView.as_view(),
+    name="kyc-admin-pending",
+),
+
+path(
+    "kyc/admin/<uuid:submission_id>/review/",
+    views.KYCAdminReviewView.as_view(),
+    name="kyc-admin-review",
+),
+    path("google/", views.GoogleAuthView.as_view(), name="google-auth"),
 ]

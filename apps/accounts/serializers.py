@@ -5,7 +5,13 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from common.phone import normalize_phone
-from .models import KYCDocument, KYCSubmission, User
+from .models import (
+    AgentApplication,
+    OwnerApplication,
+    KYCDocument,
+    KYCSubmission,
+    User,
+)
 
 
 import os
@@ -214,6 +220,7 @@ KYC_MAX_DOCUMENTS = 5
 
 
 class KYCSubmitSerializer(serializers.Serializer):
+
     document_types = serializers.ListField(
         child=serializers.ChoiceField(choices=KYCDocument.DocumentType.choices),
         allow_empty=False, max_length=KYC_MAX_DOCUMENTS,
@@ -239,6 +246,7 @@ class KYCSubmitSerializer(serializers.Serializer):
 
 
 class KYCSubmissionSerializer(serializers.ModelSerializer):
+    from drf_spectacular.utils import extend_schema_field
     documents = serializers.SerializerMethodField()
 
     class Meta:
@@ -247,7 +255,100 @@ class KYCSubmissionSerializer(serializers.ModelSerializer):
                   "reviewed_at", "rejection_reason", "documents"]
         read_only_fields = fields
 
+    @extend_schema_field(
+        {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "format": "uuid"},
+                    "document_type": {"type": "string"},
+                    "uploaded_at": {"type": "string", "format": "date-time"},
+                },
+            },
+        }
+    )
     def get_documents(self, obj):
         # No file links on purpose: KYC files are never exposed to the app.
         return [{"id": str(d.id), "document_type": d.document_type, "uploaded_at": d.uploaded_at}
                 for d in obj.documents.all()]
+
+class KYCReviewSerializer(serializers.Serializer):
+        decision = serializers.ChoiceField(
+            choices=[
+                KYCSubmission.Status.APPROVED,
+                KYCSubmission.Status.REJECTED,
+            ]
+        )
+
+        rejection_reason = serializers.CharField(
+            required=False,
+            allow_blank=True,
+            trim_whitespace=True,
+        )
+
+        def validate(self, attrs):
+            decision = attrs["decision"]
+            rejection_reason = attrs.get("rejection_reason", "").strip()
+
+            if decision == KYCSubmission.Status.REJECTED:
+                if not rejection_reason:
+                    raise serializers.ValidationError({
+                        "rejection_reason": "A reason is required when rejecting KYC."
+                    })
+
+            if decision == KYCSubmission.Status.APPROVED:
+                attrs["rejection_reason"] = ""
+
+            return attrs
+
+class AgentApplicationSubmitSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AgentApplication
+        fields = [
+            "experience",
+            "application_details",
+            "country",
+            "state",
+            "postal_code",
+        ]
+
+
+class OwnerApplicationSubmitSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = OwnerApplication
+        fields = [
+            "application_details",
+        ]
+
+
+class AgentApplicationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AgentApplication
+        fields = [
+            "id",
+            "experience",
+            "application_details",
+            "status",
+            "submitted_at",
+            "country",
+            "state",
+            "postal_code",
+            "reviewed_at",
+            "rejection_reason",
+        ]
+        read_only_fields = fields
+
+
+class OwnerApplicationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = OwnerApplication
+        fields = [
+            "id",
+            "application_details",
+            "status",
+            "submitted_at",
+            "reviewed_at",
+            "rejection_reason",
+        ]
+        read_only_fields = fields
