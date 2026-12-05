@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from common.phone import normalize_phone
-from .models import KYCDocument, KYCSubmission, User
+from .models import KYCDocument, KYCSubmission, SecurityAuditEvent, User
 
 
 import os
@@ -28,7 +28,10 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["id", "first_name", "last_name", "full_name", "phone_number", "email", "is_staff", "date_joined"]
+        fields = [
+            "id", "user_id", "role", "first_name", "last_name", "full_name",
+            "phone_number", "email", "email_verified", "is_staff", "is_active", "date_joined",
+        ]
         read_only_fields = fields
 
 
@@ -36,15 +39,27 @@ class AuthResponseSerializer(serializers.Serializer):
     """Documentation only: the shape returned by register and login."""
 
     user = UserSerializer()
-    access = serializers.CharField()
-    refresh = serializers.CharField()
+    access = serializers.CharField(required=False)
+    refresh = serializers.CharField(required=False)
 
 
-class TokenPairSerializer(serializers.Serializer):
-    """Documentation only."""
+class RegistrationResponseSerializer(serializers.Serializer):
+    detail = serializers.CharField()
+    user = UserSerializer()
 
-    access = serializers.CharField()
-    refresh = serializers.CharField()
+
+class DetailResponseSerializer(serializers.Serializer):
+    detail = serializers.CharField()
+
+
+class CsrfTokenResponseSerializer(serializers.Serializer):
+    csrfToken = serializers.CharField()
+
+
+class SessionResponseSerializer(serializers.Serializer):
+    detail = serializers.CharField(required=False)
+    access = serializers.CharField(required=False)
+    refresh = serializers.CharField(required=False)
 
 
 # ---------------------------------------------------------------------------
@@ -121,18 +136,11 @@ class RegisterSerializer(serializers.Serializer):
 
 
 class LoginSerializer(serializers.Serializer):
-    email = serializers.EmailField(
-        help_text="Registered email address"
-    )
+    identifier = serializers.CharField(trim_whitespace=True)
     password = serializers.CharField(
         write_only=True,
         style={"input_type": "password"},
     )
-
-    def validate_email(self, value):
-        return value.strip().lower()
-
-
 
 class GoogleAuthSerializer(serializers.Serializer):
     id_token = serializers.CharField(
@@ -161,7 +169,16 @@ class GoogleAuthSerializer(serializers.Serializer):
 
 
 class LogoutSerializer(serializers.Serializer):
-    refresh = serializers.CharField()
+    refresh = serializers.CharField(required=False)
+
+    def validate(self, attrs):
+        if not attrs.get("refresh"):
+            raise serializers.ValidationError({"refresh": "A refresh token is required."})
+        return attrs
+
+
+class RefreshRequestSerializer(serializers.Serializer):
+    refresh = serializers.CharField(required=False)
 
 
 
@@ -207,6 +224,98 @@ class ChangePasswordSerializer(serializers.Serializer):
         except DjangoValidationError as exc:
             raise serializers.ValidationError({"new_password": list(exc.messages)})
         return attrs
+
+
+class EmailTokenSerializer(serializers.Serializer):
+    uid = serializers.CharField()
+    token = serializers.CharField()
+
+
+class PasswordResetRequestSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+
+class PasswordResetSerializer(EmailTokenSerializer):
+    password = serializers.CharField(write_only=True, style={"input_type": "password"})
+    password_confirm = serializers.CharField(write_only=True, style={"input_type": "password"})
+
+    def validate(self, attrs):
+        if attrs["password"] != attrs["password_confirm"]:
+            raise serializers.ValidationError({"password_confirm": "Passwords do not match."})
+        try:
+            validate_password(attrs["password"])
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"password": list(exc.messages)})
+        return attrs
+
+
+class AdminCreateSerializer(serializers.Serializer):
+    first_name = serializers.CharField(max_length=100)
+    last_name = serializers.CharField(max_length=100)
+    email = serializers.EmailField(max_length=255)
+    phone_number = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    password = serializers.CharField(write_only=True, style={"input_type": "password"})
+
+    def validate_email(self, value):
+        value = value.strip().lower()
+        if User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError("An account with this email already exists.")
+        return value
+
+    def validate_phone_number(self, value):
+        if not value:
+            return None
+        try:
+            value = normalize_phone(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc))
+        if User.objects.filter(phone_number=value).exists():
+            raise serializers.ValidationError("This phone number is already registered.")
+        return value
+
+    def validate_password(self, value):
+        _validate_new_password(value, None)
+        return value
+
+
+class AdminUpdateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ["is_active", "role"]
+
+    def validate_role(self, value):
+        if value not in (User.Role.USER, User.Role.ADMIN):
+            raise serializers.ValidationError("Only USER or ADMIN roles can be assigned here.")
+        if value == User.Role.USER and self.instance.role == User.Role.SUPER_ADMIN:
+            raise serializers.ValidationError("A Super Admin cannot be demoted through this endpoint.")
+        return value
+
+
+class SecurityAuditEventSerializer(serializers.ModelSerializer):
+    actor_user_id = serializers.CharField(source="actor.user_id", allow_null=True, read_only=True)
+
+    class Meta:
+        model = SecurityAuditEvent
+        fields = ["id", "actor_user_id", "action", "target_user_id", "details", "created_at"]
+        read_only_fields = fields
+
+
+class UserActivationSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ["is_active"]
+
+
+class UserRoleUpdateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ["role"]
+
+    def validate_role(self, value):
+        if value not in (User.Role.ADMIN, User.Role.SUPER_ADMIN):
+            raise serializers.ValidationError("A normal user can only be promoted to ADMIN or SUPER_ADMIN.")
+        return value
+
 
 KYC_ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".pdf"}
 KYC_MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 MB

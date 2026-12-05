@@ -1,17 +1,23 @@
 import uuid
+import os
 
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
-import os
 
 from common.phone import normalize_phone
 
 from .managers import UserManager
 
+
 def _clean_email(value):
     return (value or "").strip().lower()
+
+
+class RoleIdSequence(models.Model):
+    role = models.CharField(max_length=20, unique=True)
+    next_value = models.PositiveBigIntegerField(default=1)
 
 
 class User(AbstractBaseUser, PermissionsMixin):
@@ -27,6 +33,13 @@ class User(AbstractBaseUser, PermissionsMixin):
         editable=False,
     )
 
+    class Role(models.TextChoices):
+        USER = "USER", "User"
+        ADMIN = "ADMIN", "Admin"
+        SUPER_ADMIN = "SUPER_ADMIN", "Super Admin"
+
+    user_id = models.CharField(max_length=32, unique=True, editable=False)
+    role = models.CharField(max_length=20, choices=Role.choices, default=Role.USER)
     first_name = models.CharField(max_length=100)
     last_name = models.CharField(max_length=100)
 
@@ -50,6 +63,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     )
 
     is_active = models.BooleanField(default=True)
+    email_verified = models.BooleanField(default=True)
+    auth_version = models.PositiveIntegerField(default=0)
     is_staff = models.BooleanField(default=False)
     date_joined = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
@@ -64,7 +79,7 @@ class User(AbstractBaseUser, PermissionsMixin):
         ordering = ["-date_joined"]
 
     def __str__(self):
-        return f"{self.full_name} ({self.email})"
+        return f"{self.full_name} ({self.user_id})"
 
     @property
     def full_name(self):
@@ -83,24 +98,68 @@ class User(AbstractBaseUser, PermissionsMixin):
         else:
             self.phone_number = None
 
+    def save(self, *args, **kwargs):
+        self.email = _clean_email(self.email)
+        if not self.email:
+            raise ValidationError({"email": "An email address is required."})
+        if self.phone_number:
+            try:
+                self.phone_number = normalize_phone(self.phone_number)
+            except ValueError as exc:
+                raise ValidationError({"phone_number": str(exc)})
+        else:
+            self.phone_number = None
 
-def save(self, *args, **kwargs):
-    self.email = _clean_email(self.email)
+        if self.role == self.Role.SUPER_ADMIN:
+            self.is_staff = True
+            self.is_superuser = True
+        elif self.role == self.Role.ADMIN:
+            self.is_staff = True
+            self.is_superuser = False
+        else:
+            self.is_staff = False
+            self.is_superuser = False
 
-    if not self.email:
-        raise ValidationError({
-            "email": "An email address is required."
-        })
+        if kwargs.get("update_fields") is not None:
+            kwargs["update_fields"] = set(kwargs["update_fields"]) | {"is_staff", "is_superuser"}
 
-    if self.phone_number:
-        try:
-            self.phone_number = normalize_phone(self.phone_number)
-        except ValueError as exc:
-            raise ValidationError({"phone_number": str(exc)})
-    else:
-        self.phone_number = None
+        if not self.user_id:
+            from django.db import transaction
 
-    super().save(*args, **kwargs)
+            with transaction.atomic():
+                sequence = RoleIdSequence.objects.select_for_update().get(role=self.role)
+                self.user_id = f"HML-{self.role_prefix}-{sequence.next_value:06d}"
+                sequence.next_value += 1
+                sequence.save(update_fields=["next_value"])
+                super().save(*args, **kwargs)
+            return
+
+        super().save(*args, **kwargs)
+
+    @property
+    def role_prefix(self):
+        return {
+            self.Role.USER: "USR",
+            self.Role.ADMIN: "ADM",
+            self.Role.SUPER_ADMIN: "SAD",
+        }[self.role]
+
+class SecurityAuditEvent(models.Model):
+    actor = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="security_events",
+    )
+    action = models.CharField(max_length=64)
+    target_user_id = models.CharField(max_length=32, blank=True)
+    details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
 
 def kyc_upload_path(instance, filename):
     ext = os.path.splitext(filename)[1].lower()
