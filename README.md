@@ -2,7 +2,7 @@
 
 Django + Django REST Framework + PostgreSQL, built as a **modular monolith**: one project, one database, one app per feature.
 
-**Built so far:** authentication (register, login, logout, token refresh, profile, change password).
+**Built so far:** role-based authentication, email verification/password reset, and waitlist.
 **Next:** KYC, owner/agent applications, properties, verification, chat, payments, commissions, audit log.
 
 ---
@@ -15,7 +15,7 @@ source .venv/bin/activate            # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env                 # Windows: copy .env.example .env
 python manage.py migrate
-python manage.py createsuperuser     # asks for phone number, first name, last name, password
+python manage.py ensure_superuser    # requires ADMIN_EMAIL and ADMIN_PASSWORD in .env
 python manage.py runserver 0.0.0.0:8000
 ```
 
@@ -82,65 +82,49 @@ homelander_backend/
 
 ---
 
-## 3. Authentication API (for the frontend)
+## 3. Authentication API
 
-Base path: `/api/v1/auth/`. Send JSON. Protected endpoints need the header `Authorization: Bearer <access token>`.
+Base path: `/api/v1/auth/`. Browser clients use HttpOnly `hl_access` and `hl_refresh` cookies;
+unsafe browser requests must send the CSRF token from `GET /csrf/` in `X-CSRFToken`. The frontend
+mutator handles both automatically. Non-browser clients can continue using bearer access tokens
+and JSON refresh tokens. Browser API responses do not expose tokens to JavaScript.
 
-| Method | Path | Needs login | What it does |
-|---|---|---|---|
-| POST | `register/` | no | Create account and log in. Returns `201` |
-| POST | `login/` | no | Log in with phone number or email |
-| POST | `token/refresh/` | no | Exchange refresh token for new tokens |
-| POST | `logout/` | no | Blacklist the refresh token |
-| GET | `me/` | yes | My profile |
-| PATCH | `me/` | yes | Update first name, last name, email |
-| POST | `password/change/` | yes | Change password, log out other devices |
-
-### Register
-```json
-POST /api/v1/auth/register/
-{ "first_name": "Ada", "last_name": "Obi", "phone_number": "08012345678",
-  "email": "ada@example.com",            // optional
-  "password": "Sup3r-Secret-Pass", "password_confirm": "Sup3r-Secret-Pass" }
-```
-Response `201`:
-```json
-{ "user": { "id": "uuid", "first_name": "Ada", "last_name": "Obi", "full_name": "Ada Obi",
-            "phone_number": "+2348012345678", "email": "ada@example.com",
-            "is_staff": false, "date_joined": "..." },
-  "access": "<short-lived token>", "refresh": "<longer-lived token>" }
-```
-Phone numbers can be typed as `08012345678`, `+2348012345678`, `0801 234 5678` and are stored as `+2348012345678`.
-
-### Login
-```json
-POST /api/v1/auth/login/
-{ "identifier": "08012345678", "password": "Sup3r-Secret-Pass" }
-```
-`identifier` is a phone number **or** an email. Response `200` has the same shape as register.
-
-### Refresh, logout
-```json
-POST /api/v1/auth/token/refresh/   { "refresh": "<refresh token>" }   ->  { "access": "...", "refresh": "..." }
-POST /api/v1/auth/logout/          { "refresh": "<refresh token>" }   ->  { "detail": "Logged out." }
-```
-The refresh token **rotates**: each refresh returns a new one and the old one stops working. Always store the newest.
-
-### Errors
-| Status | Meaning | Body |
+| Method | Path | Access |
 |---|---|---|
-| 400 | Invalid data | `{ "phone_number": ["..."], "password": ["..."] }` (field name -> messages) |
-| 401 | Not logged in, bad token, wrong login | `{ "detail": "..." }` |
-| 403 | Account deactivated | `{ "detail": "..." }` |
-| 409 | Duplicate account (race) | `{ "detail": "..." }` |
-| 429 | Too many attempts, slow down | `{ "detail": "..." }` |
+| POST | `register/` | Public USER registration; sends verification email |
+| POST | `login/` | Any role; role is determined by the authenticated account |
+| POST | `admin/login/` | ADMIN only; retained for role-specific clients |
+| POST | `super-admin/login/` | SUPER_ADMIN only; retained for role-specific clients |
+| POST | `email/verify/` | Public; consumes emailed `uid` and `token` |
+| POST | `password/reset/request/` | Public; does not reveal whether an email exists |
+| POST | `password/reset/` | Public; consumes emailed `uid` and `token` |
+| POST | `token/refresh/` | Refresh cookie or native refresh token |
+| POST | `logout/` | Invalidates refresh and access sessions |
+| GET/PATCH | `me/` | Authenticated account |
+| POST | `password/change/` | Authenticated account |
+| GET/POST | `admins/` | SUPER_ADMIN only |
+| PATCH/DELETE | `admins/{uuid}/` | SUPER_ADMIN only; DELETE deactivates |
+| GET | `users/` | ADMIN or SUPER_ADMIN |
+| PATCH | `users/{uuid}/` | ADMIN or SUPER_ADMIN; account activation only |
+| PATCH | `users/{uuid}/role/` | SUPER_ADMIN only; promotes a USER to ADMIN or SUPER_ADMIN |
+| GET/POST | `super-admins/` | SUPER_ADMIN only; list or create Super Admin accounts |
+| GET | `audit/` | SUPER_ADMIN only |
 
-### What the frontend should do
-1. After login/register, store `access` and `refresh` in secure storage (Flutter: `flutter_secure_storage`).
-2. Send `Authorization: Bearer <access>` on every protected request.
-3. On a `401` from a protected endpoint: call `token/refresh/` once, save the new tokens, repeat the request. If refresh also returns `401`, send the user to the login screen.
-4. On logout: call `logout/` with the refresh token, then delete both tokens locally.
-5. Token lifetimes: access 30 minutes, refresh 7 days (set in `.env`).
+`USER`, `ADMIN`, and `SUPER_ADMIN` are assigned by backend policy. Public registration ignores
+privileged fields. Human-readable IDs are generated by the backend (`HML-USR-000001`,
+`HML-ADM-000001`, `HML-SAD-000001`); the UUID remains the database primary key. Migration `0005`
+preserves current accounts and backfills their IDs and roles from existing staff flags.
+
+Registration requires an email verification link before login. Password reset and verification
+links are sent by Django email. Local development defaults to the console email backend; production
+requires SMTP environment variables. Set `FRONTEND_BASE_URL` to the frontend origin. For a
+cross-site frontend/API deployment, set `AUTH_COOKIE_SAMESITE=None`, `AUTH_COOKIE_SECURE=True`,
+and configure exact `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS` values.
+
+Use the controlled `python manage.py ensure_superuser` bootstrap command only for the initial
+Super Admin. It requires `ADMIN_EMAIL` and a policy-compliant `ADMIN_PASSWORD`; it does not promote
+an existing lower-privilege account. Later admin accounts are managed through the authenticated
+Super Admin API/dashboard.
 
 ---
 
@@ -151,7 +135,8 @@ The refresh token **rotates**: each refresh returns a new one and the old one st
 **Stable URL: Render** (free web service, cold starts after inactivity, free database is time-limited; check render.com for current limits):
 1. Push this folder to a GitHub repository.
 2. Render dashboard -> New -> Blueprint -> choose the repo (it reads `render.yaml`).
-3. When asked, enter `ADMIN_PHONE_NUMBER` and `ADMIN_PASSWORD` (creates your first admin automatically).
+3. Configure `ADMIN_EMAIL`, `ADMIN_PASSWORD`, SMTP settings, `FRONTEND_BASE_URL`, and exact CORS/CSRF
+   origins in the Render dashboard. The start command creates the initial Super Admin if configured.
 4. Open `https://<your-service>.onrender.com/api/docs/`.
 
 Other hosts (Railway, Fly.io, a VPS) work too: set `DJANGO_SETTINGS_MODULE=config.settings.prod`, `SECRET_KEY`, `DATABASE_URL`, and use the `Procfile` command.
@@ -162,8 +147,9 @@ Other hosts (Railway, Fly.io, a VPS) work too: set `DJANGO_SETTINGS_MODULE=confi
 
 | Decision | Chosen for now | Where to change |
 |---|---|---|
-| Login ID | Phone number **or** email | `accounts/selectors.py` |
-| Phone verification (SMS code) | Not yet (needs an SMS provider) | next step |
+| Login ID | Email, phone number, or generated HomeLander User ID | `accounts/services.py` |
+| Roles | USER, ADMIN, SUPER_ADMIN; persisted on the user | `accounts/models.py` |
+| Browser session | HttpOnly JWT cookies with CSRF protection | `accounts/auth_cookies.py`, `accounts/authentication.py` |
+| Email delivery | SMTP via environment variables; local console backend | `config/settings/base.py` |
 | Token lifetimes | 30 min / 7 days | `.env` |
 | Guest browsing | Every endpoint needs login unless marked public | `REST_FRAMEWORK` in `base.py` |
-| Roles | No role field; roles come from approvals (KYC feature) | by design |

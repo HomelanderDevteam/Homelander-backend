@@ -7,11 +7,16 @@ and background jobs all follow the same rules.
 
 
 import logging
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib.auth.models import update_last_login
 from django.core.exceptions import ImproperlyConfigured
+from django.core.mail import send_mail
+from django.contrib.auth.tokens import default_token_generator
 from django.db import IntegrityError, transaction
+from django.utils.encoding import force_bytes, force_str
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
 from google.auth.exceptions import GoogleAuthError
 from google.auth.transport import requests as google_requests
@@ -30,6 +35,8 @@ from rest_framework_simplejwt.token_blacklist.models import (
 )
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from common.phone import normalize_phone
+
 from .exceptions import (
     AccountDisabled,
     DuplicateAccount,
@@ -46,6 +53,9 @@ logger = logging.getLogger(__name__)
 
 def issue_tokens_for_user(user):
     refresh = RefreshToken.for_user(user)
+    refresh["role"] = user.role
+    refresh["homelander_user_id"] = user.user_id
+    refresh["auth_version"] = user.auth_version
     return {"access": str(refresh.access_token), "refresh": str(refresh)}
 
 
@@ -61,24 +71,33 @@ def register_user(*, first_name, last_name, email, password, phone_number=None):
                 first_name=first_name,
                 last_name=last_name,
                 phone_number=phone_number,
+                email_verified=False,
             )
 
     except IntegrityError:
         raise DuplicateAccount()
 
     logger.info("User registered: %s", user.id)
+    log_security_event(None, "account_registered", user, {"role": user.role})
     return user
 
-def login_user(*, email, password):
-    """Authenticate a user using email and password."""
-
-    email = email.strip().lower()
-
-    user = User.objects.filter(email=email).first()
+def login_user(*, identifier, password, expected_role=User.Role.USER):
+    """Authenticate an account using email, phone number, or its public user ID."""
+    identifier = identifier.strip()
+    user = User.objects.filter(user_id__iexact=identifier).first()
+    if user is None and "@" in identifier:
+        user = User.objects.filter(email__iexact=identifier.lower()).first()
+    if user is None:
+        try:
+            phone_number = normalize_phone(identifier)
+        except ValueError:
+            phone_number = None
+        if phone_number:
+            user = User.objects.filter(phone_number=phone_number).first()
 
     if user is None:
         User().set_password(password)
-        logger.warning("Login failed: unknown email")
+        logger.warning("Login failed: unknown identifier")
         raise InvalidCredentials()
 
     if not user.check_password(password):
@@ -89,16 +108,27 @@ def login_user(*, email, password):
         logger.warning("Login blocked: inactive user %s", user.id)
         raise AccountDisabled()
 
+    if not user.email_verified:
+        raise PermissionDenied("Verify your email address before signing in.")
+    if expected_role is not None and user.role != expected_role:
+        raise InvalidCredentials()
+
     update_last_login(None, user)
-    logger.info("User logged in: %s", user.id)
+    log_security_event(user, f"{user.role.lower()}_login", user)
+    logger.info("User logged in: %s", user.user_id)
 
     return user, issue_tokens_for_user(user)
 
 
 def logout_user(*, refresh_token):
-    """Blacklist the refresh token. An invalid or expired token counts as already logged out."""
+    """Invalidate the refresh token and all access tokens for this account."""
     try:
-        RefreshToken(refresh_token).blacklist()
+        token = RefreshToken(refresh_token)
+        token.blacklist()
+        user_id = token.get("user_id")
+        user = User.objects.filter(pk=user_id).first()
+        if user is not None:
+            revoke_all_tokens(user)
     except TokenError:
         pass
 
@@ -107,6 +137,8 @@ def revoke_all_tokens(user):
     """Log the user out of every device."""
     for outstanding in OutstandingToken.objects.filter(user=user):
         BlacklistedToken.objects.get_or_create(token=outstanding)
+    user.auth_version += 1
+    user.save(update_fields=["auth_version", "updated_at"])
 
 
 def change_password(*, user, new_password):
@@ -123,10 +155,156 @@ def change_password(*, user, new_password):
 
 
 def update_profile(*, user, **fields):
+    old_email = user.email
+    for name, value in fields.items():
+        setattr(user, name, value)
+    email_changed = old_email != user.email
+    if email_changed:
+        user.email_verified = False
+    user.save()
+    if email_changed:
+        revoke_all_tokens(user)
+        send_verification_email(user)
+        log_security_event(None, "account_email_changed", user)
+    return user
+
+
+def _account_link(path, user):
+    uid = urlsafe_base64_encode(force_bytes(user.pk))
+    token = default_token_generator.make_token(user)
+    query = urlencode({"uid": uid, "token": token})
+    return f"{settings.FRONTEND_BASE_URL.rstrip('/')}/{path}?{query}"
+
+
+def send_verification_email(user):
+    link = _account_link("verify-email", user)
+    send_mail(
+        "Verify your HomeLander account",
+        f"Hello {user.first_name},\n\nVerify your email address using this link:\n{link}\n",
+        settings.DEFAULT_FROM_EMAIL,
+        [user.email],
+        fail_silently=False,
+    )
+
+
+def request_password_reset(*, email):
+    user = User.objects.filter(email__iexact=email.strip().lower(), is_active=True).first()
+    if user is not None:
+        link = _account_link("reset-password", user)
+        send_mail(
+            "Reset your HomeLander password",
+            f"Hello {user.first_name},\n\nReset your password using this link:\n{link}\n",
+            settings.DEFAULT_FROM_EMAIL,
+            [user.email],
+            fail_silently=False,
+        )
+    return None
+
+
+def get_user_for_email_token(*, uid, token):
+    try:
+        user_id = force_str(urlsafe_base64_decode(uid))
+        user = User.objects.get(pk=user_id)
+    except (ValueError, TypeError, OverflowError, User.DoesNotExist):
+        return None
+    if not default_token_generator.check_token(user, token):
+        return None
+    return user
+
+
+def verify_user_email(*, uid, token):
+    user = get_user_for_email_token(uid=uid, token=token)
+    if user is None or not user.is_active:
+        raise InvalidCredentials()
+    user.email_verified = True
+    user.save(update_fields=["email_verified", "updated_at"])
+    log_security_event(None, "email_verified", user)
+    return user
+
+
+def reset_user_password(*, uid, token, password):
+    user = get_user_for_email_token(uid=uid, token=token)
+    if user is None or not user.is_active:
+        raise InvalidCredentials()
+    with transaction.atomic():
+        user.set_password(password)
+        user.save(update_fields=["password", "updated_at"])
+        revoke_all_tokens(user)
+    log_security_event(None, "password_reset", user)
+
+
+def log_security_event(actor, action, target=None, details=None):
+    from .models import SecurityAuditEvent
+
+    return SecurityAuditEvent.objects.create(
+        actor=actor,
+        action=action,
+        target_user_id=target.user_id if target else "",
+        details=details or {},
+    )
+
+
+def create_administrative_user(*, actor, role, **fields):
+    if role not in (User.Role.ADMIN, User.Role.SUPER_ADMIN):
+        raise ValueError("Administrative account role must be ADMIN or SUPER_ADMIN.")
+    create = User.objects.create_superuser if role == User.Role.SUPER_ADMIN else User.objects.create_user
+    user = create(
+        email=fields["email"],
+        password=fields["password"],
+        first_name=fields["first_name"],
+        last_name=fields["last_name"],
+        phone_number=fields.get("phone_number"),
+        role=role,
+        email_verified=True,
+    )
+    log_security_event(actor, "administrative_account_created", user, {"role": role})
+    return user
+
+
+def update_administrative_user(*, actor, user, fields):
+    if actor.pk == user.pk and fields.get("is_active") is False:
+        raise PermissionDenied("You cannot deactivate your own account.")
+    old_role = user.role
     for name, value in fields.items():
         setattr(user, name, value)
     user.save()
+    if old_role != user.role:
+        revoke_all_tokens(user)
+        log_security_event(actor, "account_role_changed", user, {"from": old_role, "to": user.role})
+    if "is_active" in fields:
+        if not user.is_active:
+            revoke_all_tokens(user)
+        log_security_event(actor, "account_activation_changed", user, {"is_active": user.is_active})
     return user
+
+
+def promote_user_role(*, actor, user, role):
+    if actor.role != User.Role.SUPER_ADMIN:
+        raise PermissionDenied("Only a Super Admin can promote a user account.")
+    if role not in (User.Role.ADMIN, User.Role.SUPER_ADMIN):
+        raise ValidationError("A normal user can only be promoted to ADMIN or SUPER_ADMIN.")
+
+    with transaction.atomic():
+        try:
+            user = User.objects.select_for_update().get(pk=user.pk, role=User.Role.USER)
+        except User.DoesNotExist:
+            raise ValidationError("Only normal user accounts can be promoted.")
+
+        old_role = user.role
+        user.role = role
+        user.save(update_fields=["role", "updated_at"])
+        revoke_all_tokens(user)
+        log_security_event(actor, "account_role_changed", user, {"from": old_role, "to": role})
+    return user
+
+
+def deactivate_administrative_user(*, actor, user):
+    if actor.pk == user.pk:
+        raise PermissionDenied("You cannot deactivate your own account.")
+    user.is_active = False
+    user.save(update_fields=["is_active", "updated_at"])
+    revoke_all_tokens(user)
+    log_security_event(actor, "administrative_account_deactivated", user)
 
 def submit_kyc(*, user, documents):
     """documents is a list of (document_type, file) pairs."""
@@ -200,6 +378,8 @@ def google_authenticate(*, token, phone_number=None):
     user = User.objects.filter(google_sub=google_sub).first()
 
     if user:
+        if user.role != User.Role.USER:
+            raise InvalidCredentials()
         if not user.is_active:
             raise PermissionDenied("This account has been disabled.")
 
@@ -273,7 +453,8 @@ def google_authenticate(*, token, phone_number=None):
         raise PermissionDenied("This account has been disabled.")
 
     update_last_login(None, user)
-    logger.info("New user registered with Google: %s", user.id)
+    logger.info("New user registered with Google: %s", user.user_id)
+    log_security_event(None, "account_registered", user, {"provider": "google"})
 
     return user, issue_tokens_for_user(user)
 
