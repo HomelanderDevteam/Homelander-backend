@@ -1,3 +1,4 @@
+# Database records and constraints owned by this feature.
 import uuid
 
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin
@@ -10,10 +11,12 @@ from common.phone import normalize_phone
 
 from .managers import UserManager
 
+# Use one lowercase, whitespace-free representation for account email.
 def _clean_email(value):
     return (value or "").strip().lower()
 
 
+# Account identity, login fields, and Django permission flags.
 class User(AbstractBaseUser, PermissionsMixin):
     """
     HomeLander user account.
@@ -42,6 +45,7 @@ class User(AbstractBaseUser, PermissionsMixin):
         blank=True,
     )
 
+    # NULL lets multiple accounts omit a phone number despite its uniqueness constraint.
     phone_number = models.CharField(
         max_length=20,
         unique=True,
@@ -50,6 +54,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     )
 
     is_active = models.BooleanField(default=True)
+    # Verification applies to the current email address, not just the account.
+    email_verified = models.BooleanField(default=False)
     is_staff = models.BooleanField(default=False)
     date_joined = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
@@ -59,17 +65,21 @@ class User(AbstractBaseUser, PermissionsMixin):
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["first_name", "last_name"]
 
+    # Configure User fields, database options, or serializer exposure.
     class Meta:
         db_table = "users"
         ordering = ["-date_joined"]
 
+    # Provide a readable label for staff screens and Django object displays.
     def __str__(self):
         return f"{self.full_name} ({self.email})"
 
+    # Build the display name without leaving whitespace when a name is absent.
     @property
     def full_name(self):
         return f"{self.first_name} {self.last_name}".strip()
 
+    # Normalize account identifiers or enforce review rules during model validation.
     def clean(self):
         super().clean()
 
@@ -84,30 +94,29 @@ class User(AbstractBaseUser, PermissionsMixin):
             self.phone_number = None
 
 
-def save(self, *args, **kwargs):
-    self.email = _clean_email(self.email)
+    # Normalize account data before persistence.
+    def save(self, *args, **kwargs):
+        # Normalize direct ORM writes as well as API and admin submissions.
+        self.clean()
+        if not self._state.adding:
+            previous_email = type(self).objects.filter(pk=self.pk).values_list("email", flat=True).first()
+            if previous_email != self.email:
+                self.email_verified = False
+                if kwargs.get("update_fields") is not None:
+                    kwargs["update_fields"] = set(kwargs["update_fields"]) | {"email_verified"}
+        if not self.email:
+            raise ValidationError({"email": "An email address is required."})
+        super().save(*args, **kwargs)
 
-    if not self.email:
-        raise ValidationError({
-            "email": "An email address is required."
-        })
-
-    if self.phone_number:
-        try:
-            self.phone_number = normalize_phone(self.phone_number)
-        except ValueError as exc:
-            raise ValidationError({"phone_number": str(exc)})
-    else:
-        self.phone_number = None
-
-    super().save(*args, **kwargs)
-
+# Generate an unpredictable filename under the submitting user's private directory.
 def kyc_upload_path(instance, filename):
     ext = os.path.splitext(filename)[1].lower()
     return f"kyc/{instance.kyc_submission.user_id}/{uuid.uuid4().hex}{ext}"
 
 
+# One review attempt; database constraints allow only one pending or approved attempt per user.
 class KYCSubmission(models.Model):
+    # Stored review states; these values are also used by database constraints.
     class Status(models.TextChoices):
         PENDING = "PENDING", "Pending"
         APPROVED = "APPROVED", "Approved"
@@ -124,6 +133,7 @@ class KYCSubmission(models.Model):
     reviewed_at = models.DateTimeField(null=True, blank=True)
     rejection_reason = models.TextField(blank=True)
 
+    # Configure KYCSubmission fields, database options, or serializer exposure.
     class Meta:
         db_table = "kyc_submissions"
         ordering = ["-submitted_at"]
@@ -140,11 +150,13 @@ class KYCSubmission(models.Model):
             ),
         ]
 
+    # Normalize account identifiers or enforce review rules during model validation.
     def clean(self):
         super().clean()
         if self.status == self.Status.REJECTED and not (self.rejection_reason or "").strip():
             raise ValidationError({"rejection_reason": "Give a reason when rejecting."})
         if self.pk:
+            # Reviewed decisions are terminal when validated through the admin form.
             previous = (
                 KYCSubmission.objects.filter(pk=self.pk).values_list("status", flat=True).first()
             )
@@ -153,16 +165,20 @@ class KYCSubmission(models.Model):
                     {"status": "A reviewed submission can't be changed. The user must submit again."}
                 )
 
+    # Generate the submission reference once before persistence.
     def save(self, *args, **kwargs):
         if not self.submission_reference:
             self.submission_reference = f"KYC-{uuid.uuid4().hex[:10].upper()}"
         super().save(*args, **kwargs)
 
+    # Provide a readable label for staff screens and Django object displays.
     def __str__(self):
         return f"{self.submission_reference} ({self.status})"
 
 
+# A private file and its declared type, attached to one KYC submission.
 class KYCDocument(models.Model):
+    # Document categories accepted by the upload API.
     class DocumentType(models.TextChoices):  # confirm this list with your teammate
         NATIONAL_ID = "NATIONAL_ID", "National ID"
         PASSPORT = "PASSPORT", "International passport"
@@ -176,6 +192,7 @@ class KYCDocument(models.Model):
     document = models.FileField(upload_to=kyc_upload_path)
     uploaded_at = models.DateTimeField(default=timezone.now)
 
+    # Configure KYCDocument fields, database options, or serializer exposure.
     class Meta:
         db_table = "kyc_documents"
 

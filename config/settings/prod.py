@@ -1,3 +1,4 @@
+# Shared prod infrastructure for the API.
 import os
 
 from django.core.exceptions import ImproperlyConfigured

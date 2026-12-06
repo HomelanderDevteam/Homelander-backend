@@ -1,3 +1,4 @@
+# HTTP endpoints: validate input, invoke services, and serialize responses.
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.permissions import AllowAny
@@ -9,18 +10,22 @@ from . import services
 from .serializers import WaitlistJoinSerializer
 
 
+# Apply the anonymous signup limit using the request identity.
 class WaitlistThrottle(AnonRateThrottle):
     scope = "waitlist"
 
+    # Keep the waitlist rate independent of the authentication throttle settings.
     def get_rate(self):
         return "10/hour"  # per IP address; defined here so no settings change is needed
 
 
+# Accept public signups and return the same response for duplicate emails.
 class WaitlistView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
     throttle_classes = [WaitlistThrottle]
 
+    # Validate this request and invoke the WaitlistView operation.
     @extend_schema(
         request=WaitlistJoinSerializer,
         responses={201: OpenApiResponse(description="On the waitlist")},

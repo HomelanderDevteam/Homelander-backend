@@ -1,3 +1,4 @@
+# Feature operations and transaction boundaries.
 """Business actions for the accounts app (the 'service functions').
 
 Views and serializers stay thin. Every rule lives here, so the API, the staff admin
@@ -44,12 +45,14 @@ logger = logging.getLogger(__name__)
 
 
 
+# Issue tokens after the caller has checked account eligibility.
 def issue_tokens_for_user(user):
     refresh = RefreshToken.for_user(user)
     return {"access": str(refresh.access_token), "refresh": str(refresh)}
 
 
 
+# Create the account atomically and translate database uniqueness conflicts.
 def register_user(*, first_name, last_name, email, password, phone_number=None):
     """Create an account. Email is required; phone number is optional."""
 
@@ -67,8 +70,12 @@ def register_user(*, first_name, last_name, email, password, phone_number=None):
         raise DuplicateAccount()
 
     logger.info("User registered: %s", user.id)
+    # Account creation succeeds even if the mail provider is temporarily unavailable.
+    from .email_services import send_verification_email
+    send_verification_email(user)
     return user
 
+# Verify credentials before disclosing deactivation or issuing tokens.
 def login_user(*, email, password):
     """Authenticate a user using email and password."""
 
@@ -77,6 +84,7 @@ def login_user(*, email, password):
     user = User.objects.filter(email=email).first()
 
     if user is None:
+        # Spend password-hashing work on unknown accounts to reduce timing differences.
         User().set_password(password)
         logger.warning("Login failed: unknown email")
         raise InvalidCredentials()
@@ -95,6 +103,7 @@ def login_user(*, email, password):
     return user, issue_tokens_for_user(user)
 
 
+# Make logout repeatable by treating unusable refresh tokens as already logged out.
 def logout_user(*, refresh_token):
     """Blacklist the refresh token. An invalid or expired token counts as already logged out."""
     try:
@@ -103,12 +112,14 @@ def logout_user(*, refresh_token):
         pass
 
 
+# Blacklist outstanding refresh tokens; access-token revocation also depends on password claims.
 def revoke_all_tokens(user):
     """Log the user out of every device."""
     for outstanding in OutstandingToken.objects.filter(user=user):
         BlacklistedToken.objects.get_or_create(token=outstanding)
 
 
+# Commit the password and refresh-token revocation before issuing replacement tokens.
 def change_password(*, user, new_password):
     """Change the password, sign out all devices, return fresh tokens for this one.
 
@@ -116,20 +127,35 @@ def change_password(*, user, new_password):
     """
     with transaction.atomic():
         user.set_password(new_password)
+        # CHECK_REVOKE_TOKEN rejects access tokens carrying the previous password claim.
         user.save(update_fields=["password", "updated_at"])
         revoke_all_tokens(user)
     logger.info("Password changed: %s", user.id)
     return issue_tokens_for_user(user)
 
 
+# Persist serializer-approved fields and translate concurrent uniqueness conflicts.
 def update_profile(*, user, **fields):
+    old_email = user.email
     for name, value in fields.items():
         setattr(user, name, value)
-    user.save()
+    # A concurrent email update can pass serializer validation; return a conflict.
+    try:
+        with transaction.atomic():
+            user.save()
+    except IntegrityError:
+        raise DuplicateAccount()
+    if user.email != old_email:
+        from .email_services import send_verification_email
+        send_verification_email(user)
     return user
 
+# Create a submission and its document records in one database transaction.
 def submit_kyc(*, user, documents):
     """documents is a list of (document_type, file) pairs."""
+    # Enforce this in the service too, so non-HTTP callers cannot bypass the rule.
+    if not User.objects.filter(pk=user.pk, email=user.email, email_verified=True).exists():
+        raise PermissionDenied("Verify your email address before submitting KYC.")
     active = KYCSubmission.objects.filter(
         user=user, status__in=[KYCSubmission.Status.PENDING, KYCSubmission.Status.APPROVED]
     )
@@ -138,6 +164,7 @@ def submit_kyc(*, user, documents):
     try:
         with transaction.atomic():
             submission = KYCSubmission.objects.create(user=user)
+            # Database rollback does not remove files already written by the storage backend.
             for document_type, file in documents:
                 KYCDocument.objects.create(
                     kyc_submission=submission, document_type=document_type, document=file
@@ -149,6 +176,7 @@ def submit_kyc(*, user, documents):
     return submission
 
 
+# Verify the Google signature, audience, expiry, and verified email claim.
 def verify_google_id_token(token):
     """
     Verify the Google ID token and return its claims.
@@ -180,6 +208,7 @@ def verify_google_id_token(token):
 
 
 
+# Identify returning users by Google subject and avoid linking accounts solely by email.
 def google_authenticate(*, token, phone_number=None):
     """
     Authenticate an existing Google user or register a new one.
@@ -203,6 +232,10 @@ def google_authenticate(*, token, phone_number=None):
         if not user.is_active:
             raise PermissionDenied("This account has been disabled.")
 
+        # Google proves ownership only of the email contained in this verified token.
+        if user.email == email and not user.email_verified:
+            user.email_verified = True
+            user.save(update_fields=["email_verified", "updated_at"])
         update_last_login(None, user)
         logger.info("User logged in with Google: %s", user.id)
 
@@ -246,6 +279,7 @@ def google_authenticate(*, token, phone_number=None):
                 last_name=last_name,
                 phone_number=phone_number,
                 google_sub=google_sub,
+                email_verified=True,
             )
 
     except IntegrityError:

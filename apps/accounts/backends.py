@@ -1,11 +1,14 @@
+# Email authentication for Django sessions and the staff admin.
 from django.contrib.auth.backends import ModelBackend
 
 from .models import User
 
 
+# Authenticate email credentials for Django session login.
 class IdentifierBackend(ModelBackend):
     """Authenticate users using email and password."""
 
+    # Check normalized email credentials and refuse inactive accounts.
     def authenticate(self, request, username=None, password=None, **kwargs):
         email = username or kwargs.get("email")
 

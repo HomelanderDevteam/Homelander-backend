@@ -1,6 +1,7 @@
 from django.apps import AppConfig
 
 
+# Register account models under a stable Django application label.
 class AccountsConfig(AppConfig):
     name = "apps.accounts"
     label = "accounts"

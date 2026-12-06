@@ -1,3 +1,4 @@
+# Shared dev infrastructure for the API.
 from .base import *  # noqa: F401,F403
 
 DEBUG = True

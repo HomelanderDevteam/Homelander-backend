@@ -1,3 +1,4 @@
+# Shared asgi infrastructure for the API.
 import os
 
 from django.core.asgi import get_asgi_application

@@ -1,3 +1,4 @@
+# Public route names for this feature.
 from django.urls import path
 
 from . import views

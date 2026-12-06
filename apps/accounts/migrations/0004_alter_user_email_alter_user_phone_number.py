@@ -3,6 +3,18 @@
 from django.db import migrations, models
 
 
+# Stop the constraint change until legacy users have real email addresses.
+def require_existing_emails(apps, schema_editor):
+    # Preserve legacy accounts; an operator must supply their real login addresses.
+    users = apps.get_model("accounts", "User").objects.using(schema_editor.connection.alias)
+    if users.filter(models.Q(email__isnull=True) | models.Q(email="")).exists():
+        raise RuntimeError(
+            "Email migration blocked: assign verified, unique email addresses to legacy "
+            "users with missing emails before retrying accounts.0004. No accounts were deleted."
+        )
+
+
+# Declare ordered database changes and their prerequisite migration.
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -10,6 +22,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.RunPython(require_existing_emails, migrations.RunPython.noop),
         migrations.AlterField(
             model_name='user',
             name='email',

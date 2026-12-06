@@ -10,15 +10,33 @@ import dj_database_url
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
+# Existing host environment variables take precedence over values in the local file.
 load_dotenv(BASE_DIR / ".env")
 
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 
+# Development prints messages to the console; production should configure SMTP.
+EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "localhost")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "true").lower() == "true"
+EMAIL_USE_SSL = os.environ.get("EMAIL_USE_SSL", "false").lower() == "true"
+EMAIL_TIMEOUT = 10
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "HomeLander <noreply@localhost>")
+# Trusted frontend pages receive uid/token query parameters and submit confirmation forms.
+EMAIL_VERIFICATION_URL = os.environ.get("EMAIL_VERIFICATION_URL", "http://localhost:3000/verify-email")
+PASSWORD_RESET_URL = os.environ.get("PASSWORD_RESET_URL", "http://localhost:3000/reset-password")
+PASSWORD_RESET_TIMEOUT = int(os.environ.get("EMAIL_TOKEN_TIMEOUT_SECONDS", "3600"))
 
+
+# Parse common environment spellings such as true, yes, and 1.
 def env_bool(name, default=False):
     return os.environ.get(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
 
 
+# Split comma-separated environment values and discard empty entries.
 def env_list(name, default=""):
     return [item.strip() for item in os.environ.get(name, default).split(",") if item.strip()]
 
@@ -26,7 +44,8 @@ def env_list(name, default=""):
 SECRET_KEY = os.environ.get("SECRET_KEY", "")
 DEBUG = env_bool("DEBUG", False)
 ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "localhost,127.0.0.1")
-MEDIA_ROOT = BASE_DIR / "private_media"
+# Production can point this at a persistent private volume.
+MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT", BASE_DIR / "private_media"))
 
 # ---------------------------------------------------------------------------
 # Applications. Each HomeLander feature is its own app inside apps/ (modular monolith).
@@ -55,8 +74,10 @@ LOCAL_APPS = [
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS 
 
 AUTH_USER_MODEL = "accounts.User"
+# Django admin uses session authentication through this email-aware backend.
 AUTHENTICATION_BACKENDS = ["apps.accounts.backends.IdentifierBackend"]
 
+# Order matters: sessions must exist before authentication and message handling.
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "corsheaders.middleware.CorsMiddleware",
@@ -96,6 +117,7 @@ DATABASES = {
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# Serializers invoke these validators explicitly before registration or password changes.
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 8}},
@@ -104,11 +126,13 @@ AUTH_PASSWORD_VALIDATORS = [
 ]
 
 LANGUAGE_CODE = "en-us"
+# Store timezone-aware timestamps; Lagos is the project's default display timezone.
 TIME_ZONE = "Africa/Lagos"
 USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "static/"
+# collectstatic writes here; private identity documents belong under MEDIA_ROOT instead.
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
 # Phone numbers without a country code are treated as Nigerian numbers.
@@ -126,6 +150,10 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 20,
     "DEFAULT_THROTTLE_RATES": {
+        "email_verification": "5/hour",
+        "password_reset": "5/hour",
+        "email_confirm": "20/hour",
+        # Views opt into these scopes; defining a rate alone does not enable throttling.
         "login": os.environ.get("THROTTLE_LOGIN", "20/min"),
         "register": os.environ.get("THROTTLE_REGISTER", "30/hour"),
         "google": os.environ.get("THROTTLE_GOOGLE", "20/min"),
@@ -136,14 +164,18 @@ REST_FRAMEWORK = {
 }
 
 SIMPLE_JWT = {
+    # Bind tokens to the password hash so password changes revoke old access tokens.
+    "CHECK_REVOKE_TOKEN": True,
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=int(os.environ.get("ACCESS_TOKEN_MINUTES", "30"))),
     "REFRESH_TOKEN_LIFETIME": timedelta(days=int(os.environ.get("REFRESH_TOKEN_DAYS", "7"))),
     "ROTATE_REFRESH_TOKENS": True,
+    # Clients must retain the replacement refresh token after each successful refresh.
     "BLACKLIST_AFTER_ROTATION": True,
     "UPDATE_LAST_LOGIN": False,  # we update it ourselves on login only
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
 
+# Generate the schema consumed by Swagger and ReDoc from endpoint annotations.
 SPECTACULAR_SETTINGS = {
     "TITLE": "HomeLander API",
     "DESCRIPTION": "Backend API for the HomeLander property platform.",
@@ -159,6 +191,7 @@ SPECTACULAR_SETTINGS = {
 CORS_ALLOW_ALL_ORIGINS = env_bool("CORS_ALLOW_ALL_ORIGINS", False)
 CORS_ALLOWED_ORIGINS = env_list("CORS_ALLOWED_ORIGINS")
 
+# Write structured text to stdout/stderr so hosting platforms can collect application logs.
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

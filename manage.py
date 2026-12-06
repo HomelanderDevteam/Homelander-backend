@@ -4,6 +4,7 @@ import os
 import sys
 
 
+# Select development settings by default and delegate CLI commands to Django.
 def main():
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.dev")
     try:

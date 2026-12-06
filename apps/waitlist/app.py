@@ -1,6 +1,7 @@
 from django.apps import AppConfig
 
 
+# Declare the waitlist application name and default primary-key type.
 class WaitlistConfig(AppConfig):
     name = "apps.waitlist"
     label = "waitlist"

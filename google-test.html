@@ -2,12 +2,14 @@
 <!DOCTYPE html>
 <html>
 <head>
+    <!-- Manual development page: load Google's sign-in client to obtain a test credential. -->
     <title>HomeLander Google Login Test</title>
     <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
     <h2>HomeLander Google Authentication Test</h2>
 
+    <!-- This public OAuth client ID must match an allowed origin in the Google console. -->
     <div id="g_id_onload"
          data-client_id="48685945772-6a0tq82cjmn93qjgv6oejgbu0p8jnu2t.apps.googleusercontent.com"
 
@@ -23,6 +25,8 @@
     </div>
 
     <script>
+        // Development only: this page prints credentials for manual API testing.
+        // Treat the ID token as a secret and avoid sharing console output.
         function handleCredentialResponse(response) {
             console.log("Google ID Token:", response.credential);
             alert("Google sign-in successful! Open the browser console to copy your ID token.");

@@ -10,6 +10,7 @@ from django.conf import settings
 _SEPARATORS = re.compile(r"[\s\-().]")
 
 
+# Remove presentation separators and enforce the supported international number format.
 def normalize_phone(raw, default_country_code=None):
     """Return the number as +<country code><number>, or raise ValueError."""
     code = default_country_code or getattr(settings, "DEFAULT_PHONE_COUNTRY_CODE", "234")

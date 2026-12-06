@@ -14,9 +14,11 @@ from django.core.management.base import BaseCommand, CommandError
 from apps.accounts.models import User
 
 
+# Create the initial administrator from deployment environment variables.
 class Command(BaseCommand):
     help = "Create a superuser from ADMIN_* environment variables if it does not exist."
 
+    # Read deployment credentials and skip creating a duplicate account.
     def handle(self, *args, **options):
         email = (os.environ.get("ADMIN_EMAIL") or "").strip().lower()
         password = os.environ.get("ADMIN_PASSWORD")

@@ -1,7 +1,9 @@
+# Shared views infrastructure for the API.
 from django.db import connection
 from django.http import JsonResponse
 
 
+# Check database connectivity and return a non-success status when it is unavailable.
 def health(request):
     """Used by the hosting platform (and you) to check the service is alive."""
     try:

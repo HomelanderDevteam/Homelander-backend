@@ -1,3 +1,4 @@
+# Staff administration and permission-protected operations.
 import csv
 
 from django.contrib import admin
@@ -6,6 +7,7 @@ from django.http import HttpResponse
 from .models import WaitlistEntry
 
 
+# Prefix spreadsheet formula markers so CSV exports treat contact fields as text.
 def _safe(value):
     """Stops spreadsheet programs from running a cell that starts with = + - or @."""
     value = value or ""
@@ -21,6 +23,7 @@ class WaitlistEntryAdmin(admin.ModelAdmin):
     readonly_fields = ("created_at",)
     actions = ["export_csv"]
 
+    # Export selected signup records with formula-safe contact columns.
     @admin.action(description="Export selected as CSV")
     def export_csv(self, request, queryset):
         response = HttpResponse(content_type="text/csv")

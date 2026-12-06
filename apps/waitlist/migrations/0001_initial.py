@@ -5,6 +5,7 @@ import uuid
 from django.db import migrations, models
 
 
+# Declare ordered database changes and their prerequisite migration.
 class Migration(migrations.Migration):
 
     initial = True
