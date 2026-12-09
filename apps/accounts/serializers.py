@@ -4,8 +4,20 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
+from django.utils.text import slugify
+from drf_spectacular.utils import extend_schema_field
+
+from .access_control import ACCOUNT_PERMISSION_CODES
 from common.phone import normalize_phone
-from .models import KYCDocument, KYCSubmission, SecurityAuditEvent, User
+from .models import (
+    AccountPermission,
+    CustomAccountRole,
+    KYCDocument,
+    KYCSubmission,
+    RoleAssignmentHistory,
+    SecurityAuditEvent,
+    User,
+)
 
 
 import os
@@ -23,14 +35,116 @@ def _validate_new_password(password, user):
 # ---------------------------------------------------------------------------
 # What the API returns
 # ---------------------------------------------------------------------------
+class CustomAccountRoleSerializer(serializers.ModelSerializer):
+    assigned_user_count = serializers.SerializerMethodField()
+    permissions = serializers.SerializerMethodField()
+    is_system = serializers.BooleanField(read_only=True, default=False)
+    created_by_user_id = serializers.CharField(
+        source="created_by.user_id",
+        read_only=True,
+        allow_null=True,
+    )
+    updated_by_user_id = serializers.CharField(
+        source="updated_by.user_id",
+        read_only=True,
+        allow_null=True,
+    )
+
+    @extend_schema_field(serializers.IntegerField())
+    def get_assigned_user_count(self, obj):
+        if hasattr(obj, "assigned_user_count"):
+            return obj.assigned_user_count
+        return obj.users.count()
+
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_permissions(self, obj):
+        return sorted(
+            permission.code
+            for permission in obj.permission_records.all()
+            if permission.is_active
+        )
+
+    class Meta:
+        model = CustomAccountRole
+        fields = [
+            "id", "key", "name", "description", "category", "permissions", "is_system",
+            "is_active", "assigned_user_count", "created_at", "updated_at",
+            "created_by_user_id", "updated_by_user_id",
+        ]
+        read_only_fields = fields
+
+
+class AssignedCustomAccountRoleSerializer(serializers.ModelSerializer):
+    is_system = serializers.BooleanField(read_only=True, default=False)
+    permissions = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.ListField(child=serializers.CharField()))
+    def get_permissions(self, obj):
+        return sorted(
+            permission.code
+            for permission in obj.permission_records.all()
+            if permission.is_active
+        )
+
+    class Meta:
+        model = CustomAccountRole
+        fields = [
+            "id", "key", "name", "description", "category", "permissions",
+            "is_system", "is_active",
+        ]
+        read_only_fields = fields
+
+
+class RoleDefinitionSerializer(serializers.Serializer):
+    id = serializers.UUIDField(required=False, allow_null=True)
+    key = serializers.CharField()
+    name = serializers.CharField()
+    description = serializers.CharField(allow_blank=True)
+    category = serializers.CharField()
+    permissions = serializers.ListField(child=serializers.CharField())
+    is_system = serializers.BooleanField()
+    is_active = serializers.BooleanField()
+    assigned_user_count = serializers.IntegerField()
+    created_at = serializers.DateTimeField(required=False, allow_null=True)
+    updated_at = serializers.DateTimeField(required=False, allow_null=True)
+    created_by_user_id = serializers.CharField(required=False, allow_null=True)
+    updated_by_user_id = serializers.CharField(required=False, allow_null=True)
+
+
+class PermissionCatalogItemSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    name = serializers.CharField()
+    description = serializers.CharField()
+    group = serializers.CharField()
+    assignable = serializers.BooleanField()
+    is_active = serializers.BooleanField()
+
+
+class RoleCatalogResponseSerializer(serializers.Serializer):
+    roles = RoleDefinitionSerializer(many=True)
+    available_permissions = PermissionCatalogItemSerializer(many=True)
+
+
+class RoleAssignmentHistorySerializer(serializers.ModelSerializer):
+    user_id = serializers.CharField(source="user.user_id", read_only=True)
+    actor_user_id = serializers.CharField(source="actor.user_id", read_only=True, allow_null=True)
+
+    class Meta:
+        model = RoleAssignmentHistory
+        fields = ["id", "user_id", "role_key", "role_name", "action", "actor_user_id", "created_at"]
+        read_only_fields = fields
+
+
 class UserSerializer(serializers.ModelSerializer):
     full_name = serializers.CharField(read_only=True)
+    custom_roles = AssignedCustomAccountRoleSerializer(many=True, read_only=True)
 
     class Meta:
         model = User
         fields = [
             "id", "user_id", "role", "first_name", "last_name", "full_name",
             "phone_number", "email", "email_verified", "is_staff", "is_active", "date_joined",
+            "custom_roles",
         ]
         read_only_fields = fields
 
@@ -315,6 +429,85 @@ class UserRoleUpdateSerializer(serializers.ModelSerializer):
         if value not in (User.Role.ADMIN, User.Role.SUPER_ADMIN):
             raise serializers.ValidationError("A normal user can only be promoted to ADMIN or SUPER_ADMIN.")
         return value
+
+
+class CustomAccountRoleCreateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=80)
+    description = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    category = serializers.ChoiceField(
+        choices=[
+            CustomAccountRole.Category.CUSTOM,
+            CustomAccountRole.Category.MARKETPLACE,
+            CustomAccountRole.Category.OPERATIONAL,
+        ],
+        required=False,
+        default=CustomAccountRole.Category.CUSTOM,
+    )
+    permissions = serializers.ListField(
+        child=serializers.ChoiceField(choices=sorted(ACCOUNT_PERMISSION_CODES)),
+        allow_empty=True,
+    )
+
+    def validate_name(self, value):
+        value = value.strip()
+        key = slugify(value)
+        if not key:
+            raise serializers.ValidationError("Enter a role name containing letters or numbers.")
+        if key.upper().replace("-", "_") in User.Role.values:
+            raise serializers.ValidationError("This name is reserved for a built-in account role.")
+        if CustomAccountRole.objects.filter(key=key).exists():
+            raise serializers.ValidationError("A role with this name already exists.")
+        return value
+
+    def validate_permissions(self, value):
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError("Permissions must not contain duplicates.")
+        return value
+
+
+class CustomAccountRoleUpdateSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=80, required=False)
+    description = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    permissions = serializers.ListField(
+        child=serializers.ChoiceField(choices=sorted(ACCOUNT_PERMISSION_CODES)),
+        allow_empty=True,
+        required=False,
+    )
+    is_active = serializers.BooleanField(required=False)
+
+    def validate_name(self, value):
+        value = value.strip()
+        key = slugify(value)
+        if not key:
+            raise serializers.ValidationError("Enter a role name containing letters or numbers.")
+        if key.upper().replace("-", "_") in User.Role.values:
+            raise serializers.ValidationError("This name is reserved for a built-in account role.")
+        role = self.instance
+        if CustomAccountRole.objects.exclude(pk=role.pk).filter(key=key).exists():
+            raise serializers.ValidationError("A role with this name already exists.")
+        if CustomAccountRole.objects.exclude(pk=role.pk).filter(name__iexact=value).exists():
+            raise serializers.ValidationError("A role with this name already exists.")
+        return value
+
+    def validate_permissions(self, value):
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError("Permissions must not contain duplicates.")
+        return value
+
+
+class CustomAccountRoleAssignmentSerializer(serializers.Serializer):
+    role_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        allow_empty=True,
+    )
+
+    def validate_role_ids(self, value):
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError("Role IDs must not contain duplicates.")
+        roles = CustomAccountRole.objects.filter(id__in=value)
+        if roles.count() != len(value):
+            raise serializers.ValidationError("One or more selected roles do not exist.")
+        return list(roles)
 
 
 KYC_ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".pdf"}

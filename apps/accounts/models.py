@@ -20,6 +20,67 @@ class RoleIdSequence(models.Model):
     next_value = models.PositiveBigIntegerField(default=1)
 
 
+class AccountPermission(models.Model):
+    code = models.CharField(max_length=80, unique=True)
+    name = models.CharField(max_length=100)
+    description = models.CharField(max_length=255, blank=True)
+    group = models.CharField(max_length=80)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["group", "name"]
+
+    def __str__(self):
+        return self.code
+
+
+class CustomAccountRole(models.Model):
+    class Category(models.TextChoices):
+        MARKETPLACE = "MARKETPLACE", "Marketplace"
+        OPERATIONAL = "OPERATIONAL", "Operational"
+        CUSTOM = "CUSTOM", "Custom"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    key = models.SlugField(max_length=60, unique=True)
+    name = models.CharField(max_length=80, unique=True)
+    description = models.CharField(max_length=255, blank=True)
+    category = models.CharField(
+        max_length=20,
+        choices=Category.choices,
+        default=Category.CUSTOM,
+    )
+    permission_records = models.ManyToManyField(
+        AccountPermission,
+        blank=True,
+        related_name="roles",
+    )
+    is_system = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="created_account_roles",
+    )
+    updated_by = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="updated_account_roles",
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
+
+
 class User(AbstractBaseUser, PermissionsMixin):
     """
     HomeLander user account.
@@ -40,6 +101,11 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     user_id = models.CharField(max_length=32, unique=True, editable=False)
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.USER)
+    custom_roles = models.ManyToManyField(
+        CustomAccountRole,
+        blank=True,
+        related_name="users",
+    )
     first_name = models.CharField(max_length=100)
     last_name = models.CharField(max_length=100)
 
@@ -143,6 +209,50 @@ class User(AbstractBaseUser, PermissionsMixin):
             self.Role.ADMIN: "ADM",
             self.Role.SUPER_ADMIN: "SAD",
         }[self.role]
+
+    def has_access_permission(self, permission):
+        return self.custom_roles.filter(
+            is_active=True,
+            permission_records__code=permission,
+            permission_records__is_active=True,
+        ).exists()
+
+
+class RoleAssignmentHistory(models.Model):
+    class Action(models.TextChoices):
+        ASSIGNED = "ASSIGNED", "Assigned"
+        REVOKED = "REVOKED", "Revoked"
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="role_assignment_history",
+    )
+    role = models.ForeignKey(
+        CustomAccountRole,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="assignment_history",
+    )
+    role_key = models.SlugField(max_length=60)
+    role_name = models.CharField(max_length=80)
+    action = models.CharField(max_length=10, choices=Action.choices)
+    actor = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="role_assignment_actions",
+    )
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "created_at"]),
+            models.Index(fields=["role", "created_at"]),
+        ]
 
 class SecurityAuditEvent(models.Model):
     actor = models.ForeignKey(

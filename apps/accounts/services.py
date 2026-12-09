@@ -15,6 +15,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.core.mail import send_mail
 from django.contrib.auth.tokens import default_token_generator
 from django.db import IntegrityError, transaction
+from django.utils.text import slugify
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 
@@ -24,6 +25,7 @@ from google.oauth2 import id_token
 
 from rest_framework.exceptions import (
     AuthenticationFailed,
+    APIException,
     PermissionDenied,
     ValidationError,
 )
@@ -43,9 +45,23 @@ from .exceptions import (
     InvalidCredentials,
     KYCAlreadyActive,
 )
-from .models import KYCDocument, KYCSubmission, User
+from .access_control import ACCOUNT_PERMISSION_CODES
+from .models import (
+    AccountPermission,
+    CustomAccountRole,
+    KYCDocument,
+    KYCSubmission,
+    RoleAssignmentHistory,
+    User,
+)
 
 logger = logging.getLogger(__name__)
+
+
+class AccountRoleInUse(APIException):
+    status_code = 409
+    default_detail = "This role is assigned to one or more accounts."
+    default_code = "account_role_in_use"
 
 
 
@@ -293,8 +309,207 @@ def promote_user_role(*, actor, user, role):
         old_role = user.role
         user.role = role
         user.save(update_fields=["role", "updated_at"])
+        if role == User.Role.SUPER_ADMIN:
+            incompatible_roles = list(user.custom_roles.all())
+        else:
+            incompatible_roles = list(
+                user.custom_roles.filter(category=CustomAccountRole.Category.MARKETPLACE)
+            )
+        if incompatible_roles:
+            user.custom_roles.remove(*incompatible_roles)
+            for assigned_role in incompatible_roles:
+                RoleAssignmentHistory.objects.create(
+                    user=user,
+                    role=assigned_role,
+                    role_key=assigned_role.key,
+                    role_name=assigned_role.name,
+                    action=RoleAssignmentHistory.Action.REVOKED,
+                    actor=actor,
+                )
         revoke_all_tokens(user)
         log_security_event(actor, "account_role_changed", user, {"from": old_role, "to": role})
+    return user
+
+
+def create_custom_account_role(
+    *,
+    actor,
+    name,
+    description="",
+    permissions=(),
+    category=CustomAccountRole.Category.CUSTOM,
+):
+    if actor.role != User.Role.SUPER_ADMIN:
+        raise PermissionDenied("Only a Super Admin can create account roles.")
+    if category == CustomAccountRole.Category.MARKETPLACE and set(permissions) & ACCOUNT_PERMISSION_CODES:
+        raise ValidationError("Marketplace roles cannot grant internal account-management permissions.")
+
+    key = slugify(name)
+    try:
+        with transaction.atomic():
+            role = CustomAccountRole.objects.create(
+                key=key,
+                name=name,
+                description=description,
+                category=category,
+                created_by=actor,
+                updated_by=actor,
+            )
+            permission_records = list(
+                AccountPermission.objects.filter(code__in=permissions, is_active=True)
+            )
+            if len(permission_records) != len(set(permissions)):
+                raise ValidationError("One or more selected permissions are unavailable.")
+            role.permission_records.set(permission_records)
+            log_security_event(actor, "account_role_created", details={"role": role.key})
+    except IntegrityError as exc:
+        raise ValidationError({"name": "A role with this name already exists."}) from exc
+
+    return role
+
+
+def update_custom_account_role(*, actor, role, fields):
+    if actor.role != User.Role.SUPER_ADMIN:
+        raise PermissionDenied("Only a Super Admin can update account roles.")
+    if role.is_system:
+        raise PermissionDenied("System roles cannot be modified.")
+
+    try:
+        with transaction.atomic():
+            role = CustomAccountRole.objects.select_for_update().get(pk=role.pk)
+            permission_codes = fields.pop("permissions", None)
+            if (
+                role.category == CustomAccountRole.Category.MARKETPLACE
+                and permission_codes is not None
+                and set(permission_codes) & ACCOUNT_PERMISSION_CODES
+            ):
+                raise ValidationError(
+                    "Marketplace roles cannot grant internal account-management permissions."
+                )
+            previous = {
+                "name": role.name,
+                "description": role.description,
+                "permissions": sorted(role.permission_records.values_list("code", flat=True)),
+                "is_active": role.is_active,
+            }
+            for field, value in fields.items():
+                setattr(role, field, value)
+            if "name" in fields:
+                role.key = slugify(role.name)
+            role.updated_by = actor
+            role.save()
+            if permission_codes is not None:
+                permissions = list(
+                    AccountPermission.objects.filter(code__in=permission_codes, is_active=True)
+                )
+                if len(permissions) != len(set(permission_codes)):
+                    raise ValidationError("One or more selected permissions are unavailable.")
+                role.permission_records.set(permissions)
+
+            updated_fields = {
+                "name": role.name,
+                "description": role.description,
+                "permissions": sorted(role.permission_records.values_list("code", flat=True)),
+                "is_active": role.is_active,
+            }
+            if previous != updated_fields:
+                for user in role.users.select_for_update():
+                    revoke_all_tokens(user)
+                log_security_event(
+                    actor,
+                    "account_role_updated",
+                    details={"role": role.key, "from": previous, "to": updated_fields},
+                )
+    except IntegrityError as exc:
+        raise ValidationError({"name": "A role with this name already exists."}) from exc
+    return role
+
+
+def delete_custom_account_role(*, actor, role):
+    if actor.role != User.Role.SUPER_ADMIN:
+        raise PermissionDenied("Only a Super Admin can delete account roles.")
+
+    with transaction.atomic():
+        role = CustomAccountRole.objects.select_for_update().get(pk=role.pk)
+        if role.is_system:
+            raise PermissionDenied("System roles cannot be deleted.")
+        if role.users.exists():
+            raise AccountRoleInUse()
+        key = role.key
+        role.delete()
+        log_security_event(actor, "account_role_deleted", details={"role": key})
+
+
+def assign_custom_account_roles(*, actor, user, roles):
+    if actor.role != User.Role.SUPER_ADMIN:
+        raise PermissionDenied("Only a Super Admin can assign account roles.")
+    if user.role == User.Role.SUPER_ADMIN:
+        raise PermissionDenied("Custom roles cannot be assigned to Super Admin accounts.")
+
+    with transaction.atomic():
+        try:
+            user = User.objects.select_for_update().get(pk=user.pk)
+        except User.DoesNotExist as exc:
+            raise ValidationError("The target account no longer exists.") from exc
+        if user.role == User.Role.SUPER_ADMIN:
+            raise PermissionDenied("Custom roles cannot be assigned to Super Admin accounts.")
+
+        locked_roles = list(
+            CustomAccountRole.objects.select_for_update().filter(
+                pk__in=[role.pk for role in roles]
+            )
+        )
+        if len(locked_roles) != len(roles):
+            raise ValidationError("One or more selected roles no longer exist.")
+        if any(not role.is_active for role in locked_roles):
+            raise ValidationError("Inactive roles cannot be assigned.")
+        for role in locked_roles:
+            if (
+                role.category == CustomAccountRole.Category.MARKETPLACE
+                and user.role != User.Role.USER
+            ):
+                raise ValidationError("Marketplace roles can only be assigned to normal user accounts.")
+            if (
+                role.category == CustomAccountRole.Category.OPERATIONAL
+                and user.role != User.Role.ADMIN
+            ):
+                raise ValidationError("Operational roles can only be assigned to Admin accounts.")
+
+        old_roles = list(user.custom_roles.all())
+        old_by_id = {role.pk: role for role in old_roles}
+        new_by_id = {role.pk: role for role in locked_roles}
+        user.custom_roles.set(locked_roles)
+        if set(old_by_id) != set(new_by_id):
+            revoke_all_tokens(user)
+            for role_id in sorted(set(old_by_id) - set(new_by_id), key=str):
+                role = old_by_id[role_id]
+                RoleAssignmentHistory.objects.create(
+                    user=user,
+                    role=role,
+                    role_key=role.key,
+                    role_name=role.name,
+                    action=RoleAssignmentHistory.Action.REVOKED,
+                    actor=actor,
+                )
+            for role_id in sorted(set(new_by_id) - set(old_by_id), key=str):
+                role = new_by_id[role_id]
+                RoleAssignmentHistory.objects.create(
+                    user=user,
+                    role=role,
+                    role_key=role.key,
+                    role_name=role.name,
+                    action=RoleAssignmentHistory.Action.ASSIGNED,
+                    actor=actor,
+                )
+            log_security_event(
+                actor,
+                "account_custom_roles_changed",
+                user,
+                {
+                    "from": sorted(role.key for role in old_roles),
+                    "to": sorted(role.key for role in locked_roles),
+                },
+            )
     return user
 
 

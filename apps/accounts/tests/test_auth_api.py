@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlparse
 from unittest.mock import patch
 
 from apps.accounts import services
-from apps.accounts.models import SecurityAuditEvent, User
+from apps.accounts.models import CustomAccountRole, SecurityAuditEvent, User
 
 PASSWORD = "Sup3r-Secret-Pass"
 
@@ -391,6 +391,277 @@ class RoleAuthenticationTests(BaseAPITest):
             )
             self.assertEqual(response.status_code, 200, response.data)
             self.assertEqual(response.data["user"]["role"], expected_role)
+
+    def test_super_admin_can_create_assign_and_delete_only_unassigned_custom_roles(self):
+        self.client.force_authenticate(user=self.super_admin)
+        role_response = self.client.post(
+            "/api/v1/auth/roles/",
+            {
+                "name": "Support Viewer",
+                "description": "May view registered users.",
+                "permissions": ["users.view"],
+            },
+            format="json",
+        )
+        self.assertEqual(role_response.status_code, status.HTTP_201_CREATED, role_response.data)
+        role_id = role_response.data["id"]
+        self.assertEqual(role_response.data["key"], "support-viewer")
+
+        catalog = self.client.get("/api/v1/auth/roles/")
+        self.assertEqual(catalog.status_code, status.HTTP_200_OK)
+        role_keys = {item["key"] for item in catalog.data["roles"]}
+        self.assertTrue({"USER", "ADMIN", "SUPER_ADMIN", "support-viewer"}.issubset(role_keys))
+        self.assertIn("users.view", {item["code"] for item in catalog.data["available_permissions"]})
+
+        assignment = self.client.patch(
+            f"/api/v1/auth/users/{self.user.id}/access-roles/",
+            {"role_ids": [role_id]},
+            format="json",
+        )
+        self.assertEqual(assignment.status_code, status.HTTP_200_OK, assignment.data)
+        self.assertEqual(assignment.data["custom_roles"][0]["key"], "support-viewer")
+
+        admin_assignment = self.client.patch(
+            f"/api/v1/auth/users/{self.admin.id}/access-roles/",
+            {"role_ids": [role_id]},
+            format="json",
+        )
+        self.assertEqual(admin_assignment.status_code, status.HTTP_200_OK, admin_assignment.data)
+
+        in_use_delete = self.client.delete(f"/api/v1/auth/roles/{role_id}/")
+        self.assertEqual(in_use_delete.status_code, 409)
+
+        self.client.force_authenticate(user=self.user)
+        user_list = self.client.get("/api/v1/auth/users/")
+        self.assertEqual(user_list.status_code, status.HTTP_200_OK)
+        target = make_user(
+            email="target-user@example.com",
+            phone="08013334455",
+        )
+        forbidden_status_change = self.client.patch(
+            f"/api/v1/auth/users/{target.id}/",
+            {"is_active": False},
+            format="json",
+        )
+        self.assertEqual(forbidden_status_change.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(user=self.super_admin)
+        manager_role = self.client.post(
+            "/api/v1/auth/roles/",
+            {
+                "name": "User Status Manager",
+                "description": "May activate or deactivate normal users.",
+                "permissions": ["users.manage_status"],
+            },
+            format="json",
+        )
+        self.assertEqual(manager_role.status_code, status.HTTP_201_CREATED, manager_role.data)
+        manager = make_user(
+            email="manager-user@example.com",
+            phone="08013334456",
+        )
+        manager_assignment = self.client.patch(
+            f"/api/v1/auth/users/{manager.id}/access-roles/",
+            {"role_ids": [manager_role.data["id"]]},
+            format="json",
+        )
+        self.assertEqual(manager_assignment.status_code, status.HTTP_200_OK)
+
+        self.client.force_authenticate(user=manager)
+        allowed_status_change = self.client.patch(
+            f"/api/v1/auth/users/{target.id}/",
+            {"is_active": False},
+            format="json",
+        )
+        self.assertEqual(allowed_status_change.status_code, status.HTTP_200_OK)
+
+        self.client.force_authenticate(user=self.super_admin)
+        unassign = self.client.patch(
+            f"/api/v1/auth/users/{self.user.id}/access-roles/",
+            {"role_ids": []},
+            format="json",
+        )
+        self.assertEqual(unassign.status_code, status.HTTP_200_OK, unassign.data)
+        unassign_admin = self.client.patch(
+            f"/api/v1/auth/users/{self.admin.id}/access-roles/",
+            {"role_ids": []},
+            format="json",
+        )
+        self.assertEqual(unassign_admin.status_code, status.HTTP_200_OK)
+        deleted = self.client.delete(f"/api/v1/auth/roles/{role_id}/")
+        self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
+        unassign_manager = self.client.patch(
+            f"/api/v1/auth/users/{manager.id}/access-roles/",
+            {"role_ids": []},
+            format="json",
+        )
+        self.assertEqual(unassign_manager.status_code, status.HTTP_200_OK)
+        delete_manager_role = self.client.delete(
+            f"/api/v1/auth/roles/{manager_role.data['id']}/"
+        )
+        self.assertEqual(delete_manager_role.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_custom_role_permissions_are_validated_and_super_admin_only(self):
+        self.client.force_authenticate(user=self.admin)
+        forbidden = self.client.post(
+            "/api/v1/auth/roles/",
+            {"name": "Support", "permissions": ["users.view"]},
+            format="json",
+        )
+        self.assertEqual(forbidden.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(
+            self.client.get("/api/v1/auth/permissions/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.client.force_authenticate(user=self.super_admin)
+        invalid_permission = self.client.post(
+            "/api/v1/auth/roles/",
+            {"name": "Support", "permissions": ["admins.create"]},
+            format="json",
+        )
+        self.assertEqual(invalid_permission.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_seeded_roles_are_protected_and_future_permissions_are_not_assignable(self):
+        self.client.force_authenticate(user=self.super_admin)
+        catalog = self.client.get("/api/v1/auth/roles/")
+        self.assertEqual(catalog.status_code, status.HTTP_200_OK)
+        roles = {role["key"]: role for role in catalog.data["roles"]}
+        self.assertEqual(len(roles), 25)
+        self.assertEqual(roles["buyer"]["category"], "MARKETPLACE")
+        self.assertEqual(roles["property-manager"]["category"], "OPERATIONAL")
+        self.assertEqual(roles["property-manager"]["permissions"], [])
+        self.assertTrue(roles["property-manager"]["is_system"])
+
+        property_permission = next(
+            permission
+            for permission in catalog.data["available_permissions"]
+            if permission["code"] == "properties.approve"
+        )
+        self.assertFalse(property_permission["assignable"])
+        self.assertFalse(property_permission["is_active"])
+
+        protected_role_id = roles["property-manager"]["id"]
+        denied_update = self.client.patch(
+            f"/api/v1/auth/roles/{protected_role_id}/",
+            {"description": "Changed"},
+            format="json",
+        )
+        self.assertEqual(denied_update.status_code, status.HTTP_403_FORBIDDEN)
+        denied_delete = self.client.delete(f"/api/v1/auth/roles/{protected_role_id}/")
+        self.assertEqual(denied_delete.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_role_categories_limit_assignment_and_history_survives_deletion(self):
+        self.client.force_authenticate(user=self.super_admin)
+        privilege_mismatch = self.client.post(
+            "/api/v1/auth/roles/",
+            {
+                "name": "Marketplace Admin",
+                "category": "MARKETPLACE",
+                "permissions": ["users.view"],
+            },
+            format="json",
+        )
+        self.assertEqual(privilege_mismatch.status_code, status.HTTP_400_BAD_REQUEST)
+
+        marketplace_role = self.client.post(
+            "/api/v1/auth/roles/",
+            {
+                "name": "Buyer Persona",
+                "category": "MARKETPLACE",
+                "permissions": [],
+            },
+            format="json",
+        )
+        self.assertEqual(marketplace_role.status_code, status.HTTP_201_CREATED)
+        role_id = marketplace_role.data["id"]
+
+        assigned = self.client.patch(
+            f"/api/v1/auth/users/{self.user.id}/access-roles/",
+            {"role_ids": [role_id]},
+            format="json",
+        )
+        self.assertEqual(assigned.status_code, status.HTTP_200_OK, assigned.data)
+        self.assertEqual(assigned.data["custom_roles"][0]["category"], "MARKETPLACE")
+
+        incompatible = self.client.patch(
+            f"/api/v1/auth/users/{self.admin.id}/access-roles/",
+            {"role_ids": [role_id]},
+            format="json",
+        )
+        self.assertEqual(incompatible.status_code, status.HTTP_400_BAD_REQUEST)
+
+        revoke = self.client.patch(
+            f"/api/v1/auth/users/{self.user.id}/access-roles/",
+            {"role_ids": []},
+            format="json",
+        )
+        self.assertEqual(revoke.status_code, status.HTTP_200_OK)
+        deleted = self.client.delete(f"/api/v1/auth/roles/{role_id}/")
+        self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
+
+        history = self.client.get("/api/v1/auth/role-assignments/history/")
+        role_events = [event for event in history.data if event["role_key"] == "buyer-persona"]
+        self.assertEqual([event["action"] for event in role_events], ["REVOKED", "ASSIGNED"])
+        self.assertTrue(all(event["role_name"] == "Buyer Persona" for event in role_events))
+
+    def test_operational_role_does_not_inherit_builtin_admin_user_permissions(self):
+        self.client.force_authenticate(user=self.super_admin)
+        operational_role = CustomAccountRole.objects.get(key="property-manager")
+        assignment = self.client.patch(
+            f"/api/v1/auth/users/{self.admin.id}/access-roles/",
+            {"role_ids": [str(operational_role.id)]},
+            format="json",
+        )
+        self.assertEqual(assignment.status_code, status.HTTP_200_OK, assignment.data)
+
+        self.client.force_authenticate(user=self.admin)
+        self.assertEqual(
+            self.client.get("/api/v1/auth/users/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+        self.assertEqual(
+            self.client.patch(
+                f"/api/v1/auth/users/{self.user.id}/",
+                {"is_active": False},
+                format="json",
+            ).status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_custom_role_can_be_updated_and_inactive_roles_cannot_be_assigned(self):
+        self.client.force_authenticate(user=self.super_admin)
+        role = self.client.post(
+            "/api/v1/auth/roles/",
+            {"name": "Temporary Viewer", "permissions": ["users.view"]},
+            format="json",
+        )
+        self.assertEqual(role.status_code, status.HTTP_201_CREATED)
+        role_id = role.data["id"]
+
+        updated = self.client.patch(
+            f"/api/v1/auth/roles/{role_id}/",
+            {"description": "Updated description", "permissions": [], "is_active": False},
+            format="json",
+        )
+        self.assertEqual(updated.status_code, status.HTTP_200_OK, updated.data)
+        self.assertFalse(updated.data["is_active"])
+        self.assertEqual(updated.data["permissions"], [])
+
+        assignment = self.client.patch(
+            f"/api/v1/auth/users/{self.user.id}/access-roles/",
+            {"role_ids": [role_id]},
+            format="json",
+        )
+        self.assertEqual(assignment.status_code, status.HTTP_400_BAD_REQUEST)
+
+        reactivated = self.client.patch(
+            f"/api/v1/auth/roles/{role_id}/",
+            {"is_active": True},
+            format="json",
+        )
+        self.assertEqual(reactivated.status_code, status.HTTP_200_OK)
+        self.assertTrue(reactivated.data["is_active"])
 
     def test_public_registration_cannot_select_role_or_user_id(self):
         payload = {
