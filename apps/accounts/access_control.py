@@ -117,7 +117,7 @@ ACCOUNT_PERMISSION_CATALOG = (
         "name": "Review verification requests",
         "description": "Review verification submissions.",
         "group": "Verification",
-        "assignable": False,
+        "assignable": True,
     },
     {
         "code": "verification.approve",
@@ -159,7 +159,7 @@ ACCOUNT_PERMISSION_CATALOG = (
         "name": "Verify agents",
         "description": "Verify agent applications.",
         "group": "Agent management",
-        "assignable": False,
+        "assignable": True,
     },
     {
         "code": "agents.manage",
@@ -371,6 +371,13 @@ ACCOUNT_PERMISSION_CATALOG = (
         "group": "User management",
         "assignable": False,
     },
+    {
+        "code": "owners.review",
+        "name": "Review owner applications",
+        "description": "Approve or reject property owner applications.",
+        "group": "Owner management",
+        "assignable": True,
+    },
 )
 
 ACCOUNT_PERMISSION_CODES = frozenset(
@@ -405,6 +412,9 @@ SYSTEM_ROLE_CATALOG = (
             "admins.manage",
             "roles.manage",
             "audit.view",
+            "verification.review",
+            "agents.verify",
+            "owners.review",
         ],
         "is_system": True,
     },

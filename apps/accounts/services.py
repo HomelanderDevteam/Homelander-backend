@@ -52,6 +52,12 @@ from .models import (
 
 logger = logging.getLogger(__name__)
 
+# Public service interface for PR 1 callers; the implementation is isolated from authentication.
+from .application_services import (
+    submit_agent_application, submit_owner_application, review_agent_application,
+    review_owner_application, review_kyc,
+)
+
 
 class AccountRoleInUse(APIException):
     status_code = 409

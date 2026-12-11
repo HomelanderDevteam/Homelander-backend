@@ -1,6 +1,7 @@
 # Public route names for this feature.
 from django.urls import path
 
+from . import application_views
 from . import views
 from . import email_views
 
@@ -44,4 +45,11 @@ urlpatterns = [
     path("role-assignments/history/", views.RoleAssignmentHistoryListView.as_view(), name="role-assignment-history"),
     path("super-admins/", views.SuperAdminCreateView.as_view(), name="super-admins"),
     path("audit/", views.SecurityAuditListView.as_view(), name="security-audit"),
+]
+
+# Keep staff review routes separate from a user's own KYC submission endpoint.
+urlpatterns += [
+    path("kyc/admin/documents/<uuid:document_id>/", application_views.KYCAdminDocumentView.as_view(), name="kyc-admin-document"),
+    path("kyc/admin/pending/", application_views.KYCAdminPendingListView.as_view(), name="kyc-admin-pending"),
+    path("kyc/admin/<uuid:submission_id>/review/", application_views.KYCAdminReviewView.as_view(), name="kyc-admin-review"),
 ]

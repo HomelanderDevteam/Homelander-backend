@@ -8,7 +8,7 @@ class RBACMigrationTests(TransactionTestCase):
     # Verify that upgrade preserves email proof and maps existing staff flags.
     def test_upgrade_preserves_email_proof_and_maps_existing_staff_flags(self):
         previous = [("accounts", "0005_user_email_verified")]
-        latest = [("accounts", "0010_seed_rbac_catalog")]
+        latest = [("accounts", "0012_application_review_permissions")]
         executor = MigrationExecutor(connection)
         executor.migrate(previous)
         try:

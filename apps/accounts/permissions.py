@@ -53,3 +53,29 @@ class HasVerifiedEmail(BasePermission):
 
     def has_permission(self, request, view):
         return bool(request.user.is_authenticated and request.user.email_verified)
+
+
+def can_review(user, permission):
+    """Review authority is explicit: is_staff and legacy Admin status alone are insufficient."""
+    return bool(user.is_authenticated and user.is_active and user.email_verified
+                and (user.role == User.Role.SUPER_ADMIN
+                     or (user.role == User.Role.ADMIN and user.has_access_permission(permission))))
+
+
+class CanReviewKYC(BasePermission):
+    """Use the same identity-review scope in the API, Django admin, and service layer."""
+    message = "KYC review permission is required."
+
+    def has_permission(self, request, view):
+        return can_review(request.user, "verification.review")
+
+
+class CanReviewApplications(BasePermission):
+    """Route review permissions by application type; list results are scoped separately."""
+    message = "Application review permission is required."
+
+    def has_permission(self, request, view):
+        kind = view.kwargs.get("application_type") or request.query_params.get("type")
+        codes = {"agent": ["agents.verify"], "owner": ["owners.review"]}.get(
+            kind, ["agents.verify", "owners.review"])
+        return any(can_review(request.user, code) for code in codes)

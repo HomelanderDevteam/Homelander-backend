@@ -12,6 +12,7 @@ from django.utils import timezone
 from django.utils.html import format_html
 
 from . import services
+from .permissions import can_review
 from .models import KYCDocument, KYCSubmission, SecurityAuditEvent, User
 
 
@@ -177,6 +178,13 @@ class KYCDocumentInline(admin.TabularInline):
     fields = ("document_type", "uploaded_at", "view_file")
     readonly_fields = fields
 
+    def has_view_permission(self, request, obj=None):
+        # A scoped officer can inspect evidence without a separate Django model permission.
+        return can_review(request.user, "verification.review")
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
     # Disable manual creation here; records must originate from the submission workflow.
     def has_add_permission(self, request, obj=None):
         return False
@@ -203,6 +211,20 @@ class KYCSubmissionAdmin(admin.ModelAdmin):
     readonly_fields = ("submission_reference", "user", "submitted_at", "reviewed_by", "reviewed_at")
     inlines = [KYCDocumentInline]
 
+    def has_view_permission(self, request, obj=None):
+        return can_review(request.user, "verification.review")
+
+    def has_module_permission(self, request):
+        return self.has_view_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        return self.has_view_permission(request, obj) and (obj is None or obj.user_id != request.user.pk)
+
+    def get_readonly_fields(self, request, obj=None):
+        if obj is not None and obj.status != "PENDING":
+            return (*self.readonly_fields, "status", "rejection_reason")
+        return self.readonly_fields
+
     # Disable manual creation here; records must originate from the submission workflow.
     def has_add_permission(self, request):
         return False
@@ -214,9 +236,9 @@ class KYCSubmissionAdmin(admin.ModelAdmin):
     # Record reviewer identity and time when staff change the review status.
     def save_model(self, request, obj, form, change):
         if change and "status" in form.changed_data:
-            obj.reviewed_by = request.user
-            obj.reviewed_at = timezone.now()
-        super().save_model(request, obj, form, change)
+            # Use one decision path so Django admin cannot bypass scope checks or audit history.
+            services.review_kyc(submission_id=obj.pk, reviewer=request.user,
+                                decision=obj.status, rejection_reason=obj.rejection_reason)
 
     # Register the custom download route behind the admin site access check.
     def get_urls(self):
@@ -233,3 +255,7 @@ class KYCSubmissionAdmin(admin.ModelAdmin):
             raise PermissionDenied
         doc = get_object_or_404(KYCDocument, pk=doc_id)
         return FileResponse(doc.document.open("rb"), filename=os.path.basename(doc.document.name))
+
+
+# Register the new application models after their shared service dependencies are available.
+from . import application_admin  # noqa: E402,F401

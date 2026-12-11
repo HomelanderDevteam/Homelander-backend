@@ -1,3 +1,4 @@
+from .models import AgentApplication, OwnerApplication
 import os
 from io import BytesIO
 from PIL import Image, UnidentifiedImageError
@@ -269,6 +270,7 @@ class LoginSerializer(serializers.Serializer):
         style={"input_type": "password"},
     )
 
+    # Require a rejection reason and clear stale explanations when approving.
     def validate(self, attrs):
         identifier = attrs.get("identifier")
         email = attrs.pop("email", None)
@@ -311,6 +313,7 @@ class GoogleAuthSerializer(serializers.Serializer):
 class LogoutSerializer(serializers.Serializer):
     refresh = serializers.CharField(required=False)
 
+    # Require a rejection reason and clear stale explanations when approving.
     def validate(self, attrs):
         if not attrs.get("refresh"):
             raise serializers.ValidationError({"refresh": "A refresh token is required."})
@@ -600,3 +603,115 @@ class KYCSubmissionSerializer(serializers.ModelSerializer):
         # No file links on purpose: KYC files are never exposed to the app.
         return [{"id": str(d.id), "document_type": d.document_type, "uploaded_at": d.uploaded_at}
                 for d in obj.documents.all()]
+
+
+# Accept only terminal decisions, requiring an explanation for rejection.
+class KYCReviewSerializer(serializers.Serializer):
+    decision = serializers.ChoiceField(
+        choices=[
+            KYCSubmission.Status.APPROVED,
+            KYCSubmission.Status.REJECTED,
+        ]
+    )
+
+    rejection_reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        trim_whitespace=True,
+    )
+
+    # Require a rejection reason and clear stale explanations when approving.
+    def validate(self, attrs):
+        decision = attrs["decision"]
+        rejection_reason = attrs.get("rejection_reason", "").strip()
+
+        if decision == KYCSubmission.Status.REJECTED:
+            if not rejection_reason:
+                raise serializers.ValidationError({
+                    "rejection_reason": "A reason is required when rejecting KYC."
+                })
+
+        if decision == KYCSubmission.Status.APPROVED:
+            attrs["rejection_reason"] = ""
+
+        return attrs
+
+
+# Only applicant-supplied experience, explanation, and location fields are writable.
+class AgentApplicationSubmitSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AgentApplication
+        fields = [
+            "experience",
+            "application_details",
+            "country",
+            "state",
+            "postal_code",
+        ]
+
+
+# Allow an application explanation without accepting review or role fields.
+class OwnerApplicationSubmitSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = OwnerApplication
+        fields = [
+            "application_details",
+        ]
+
+
+# Expose immutable application status and evidence, including applicant identity for reviewers.
+class AgentApplicationSerializer(serializers.ModelSerializer):
+    # Staff need to identify the applicant; UUID remains distinct from the public account ID.
+    applicant_id = serializers.UUIDField(source="user_id", read_only=True)
+    applicant_email = serializers.EmailField(source="user.email", read_only=True)
+    class Meta:
+        model = AgentApplication
+        fields = [
+            "id",
+            "applicant_id", "applicant_email",
+            "experience",
+            "application_details",
+            "status",
+            "submitted_at",
+            "country",
+            "state",
+            "postal_code",
+            "reviewed_at",
+            "rejection_reason",
+        ]
+        read_only_fields = fields
+
+
+# Expose immutable owner application evidence and the recorded decision.
+class OwnerApplicationSerializer(serializers.ModelSerializer):
+    applicant_id = serializers.UUIDField(source="user_id", read_only=True)
+    applicant_email = serializers.EmailField(source="user.email", read_only=True)
+    class Meta:
+        model = OwnerApplication
+        fields = [
+            "id",
+            "applicant_id", "applicant_email",
+            "application_details",
+            "status",
+            "submitted_at",
+            "reviewed_at",
+            "rejection_reason",
+        ]
+        read_only_fields = fields
+
+
+class KYCAdminSubmissionSerializer(KYCSubmissionSerializer):
+    """Staff receive applicant identity without exposing document file URLs."""
+    applicant_id = serializers.UUIDField(source="user_id", read_only=True)
+    applicant_email = serializers.EmailField(source="user.email", read_only=True)
+
+    def get_documents(self, obj) -> list[dict]:
+        # This API route still checks reviewer permission; it is not a public media URL.
+        documents = super().get_documents(obj)
+        for document in documents:
+            document["download_path"] = f"/api/v1/auth/kyc/admin/documents/{document['id']}/"
+        return documents
+
+    class Meta(KYCSubmissionSerializer.Meta):
+        fields = [*KYCSubmissionSerializer.Meta.fields, "applicant_id", "applicant_email"]
+        read_only_fields = fields

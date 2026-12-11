@@ -225,6 +225,26 @@ The integrated role branch includes both PR 2 and PR 3. Accounts have `USER`, `A
 
 Native/Postman clients without an Origin header receive access and refresh tokens in JSON and send `Authorization: Bearer <access>`. Browser clients sending an Origin use HttpOnly cookies. First GET `/api/v1/auth/csrf/`, retain the CSRF cookie, and send the returned `csrfToken` as `X-CSRFToken` on unsafe requests, including login. Send cookies using credentials mode. Configure `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`, `FRONTEND_BASE_URL`, and cookie security for the dashboard. Production requires explicit origins, SMTP configuration, and a deployed frontend URL. Refreshing or logging out using a cookie requires CSRF even when a client omits Origin.
 
-Super Admin endpoints under `/api/v1/auth/` include `admins/`, `super-admins/`, `roles/`, `permissions/`, `users/<uuid>/role/`, `users/<uuid>/access-roles/`, `role-assignments/history/`, and `audit/`. User viewing/status management is controlled by `users.view` and `users.manage_status`. Admins without operational role assignments retain the branch's legacy ability to manage normal users; operational assignments replace that fallback, and disabling such an assignment does not expand access. Other catalog permissions describe future modules and remain unavailable for assignment.
+Super Admin endpoints under `/api/v1/auth/` include `admins/`, `super-admins/`, `roles/`, `permissions/`, `users/<uuid>/role/`, `users/<uuid>/access-roles/`, `role-assignments/history/`, and `audit/`. User viewing/status management is controlled by `users.view` and `users.manage_status`. Admins without operational role assignments retain the branch's legacy ability to manage normal users; operational assignments replace that fallback, and disabling such an assignment does not expand access. Application/KYC scopes are described below; other catalog permissions describe future modules and remain unavailable for assignment.
 
-Migrations 0006–0010 extend the already deployed `0005_user_email_verified`, backfill public IDs/account levels from existing Django flags, and seed roles and permissions. Do not fake these migrations or replace an already applied 0005 migration. Back up the database before upgrading. The owner/agent application branch is not part of this integration.
+Migrations 0006–0010 extend the already deployed `0005_user_email_verified`, backfill public IDs/account levels from existing Django flags, and seed roles and permissions. Do not fake these migrations or replace an already applied 0005 migration. Back up the database before upgrading. Migrations 0011–0012 add the PR 1 application tables and enable the implemented review scopes.
+
+## Owner and agent applications (PR 1)
+
+The flow is: register, verify email, log in, upload KYC, obtain staff KYC approval, then apply as an owner or agent. Submission and approval both require an active, email-verified `USER` account and approved KYC. An Admin or Super Admin cannot acquire a marketplace role through this application workflow.
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET/POST | `/api/v1/applications/agent/` | List your applications or submit experience, application details, country, state, postal code |
+| GET/POST | `/api/v1/applications/owner/` | List your applications or submit application details |
+| GET | `/api/v1/applications/admin/` | List authorized application types; optional `type=agent/owner` and `status=PENDING/APPROVED/REJECTED` filters |
+| POST | `/api/v1/applications/admin/<agent-or-owner>/<application-uuid>/review/` | Submit `decision` and, for rejection, `rejection_reason` |
+| GET | `/api/v1/auth/kyc/admin/pending/` | List pending identities with applicant details and protected document download paths |
+| POST | `/api/v1/auth/kyc/admin/<submission-uuid>/review/` | Approve or reject KYC with the same decision payload |
+| GET | `/api/v1/auth/kyc/admin/documents/<document-uuid>/` | Download private evidence with reviewer authentication and permission |
+
+Super Admins may review all types. Other reviewers must be active, email-verified Admins assigned an active role granting the relevant permission: `verification.review` for KYC, `agents.verify` for agents, or `owners.review` for owners. Staff status alone and the legacy Admin user-management fallback grant no review authority. Lists are scoped by type, and reviewers cannot review themselves. The existing Verification Officer template receives `verification.review`; a Super Admin can create operational roles for agent/owner reviewers using the roles API.
+
+Approving an agent application adds the existing `agent` marketplace role; approving an owner adds `property-owner`. Account level stays `USER`, unrelated roles are retained, assignment history and review audit events are recorded, and existing sessions are revoked when the new role is granted. The applicant must log in again to continue. These changes happen in one transaction: an unavailable/disabled system role prevents approval rather than leaving a decision without its role grant. `property-owner` represents an accepted owner application; it does not assert verification of a particular property listing.
+
+Only one pending or approved application of each type is allowed per user. Rejection requires a reason and permits a new application. Completed decisions are terminal. Django admin uses the same scoped review services and keeps applicant evidence read-only. Public KYC responses still contain no file URLs; only authorized reviewers receive protected download routes. Configure migrations and reviewer roles before using these endpoints.
