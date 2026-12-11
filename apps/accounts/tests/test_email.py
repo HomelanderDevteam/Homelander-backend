@@ -31,6 +31,7 @@ class EmailFlowTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return self.emailed_token()
 
+    # Verify that registration sends verification and does not trust client flag.
     def test_registration_sends_verification_and_does_not_trust_client_flag(self):
         response = self.client.post("/api/v1/auth/register/", {
             "email": "new@example.com", "first_name": "New", "last_name": "User",
@@ -41,12 +42,14 @@ class EmailFlowTests(TestCase):
         self.assertFalse(response.data["user"]["email_verified"])
         self.assertEqual(mail.outbox[-1].to, ["new@example.com"])
 
+    # Verify that service rejects unverified kyc and resend requires login.
     def test_service_rejects_unverified_kyc_and_resend_requires_login(self):
         # The rule applies even to callers that bypass the HTTP permission class.
         with self.assertRaises(PermissionDenied):
             services.submit_kyc(user=self.user, documents=[])
         self.assertEqual(self.client.post("/api/v1/auth/email/verification/send/").status_code, 401)
 
+    # Verify that disabled account cannot consume email links.
     def test_disabled_account_cannot_consume_email_links(self):
         payload = self.request_reset()
         self.user.is_active = False
@@ -54,6 +57,7 @@ class EmailFlowTests(TestCase):
         payload.update(new_password="Replacement-Password-456", new_password_confirm="Replacement-Password-456")
         self.assertEqual(self.client.post("/api/v1/auth/password/reset/confirm/", payload).status_code, 400)
 
+    # Verify that verification unlocks kyc and cannot be replayed.
     def test_verification_unlocks_kyc_and_cannot_be_replayed(self):
         self.client.force_authenticate(self.user)
         self.assertEqual(self.client.get("/api/v1/auth/kyc/").status_code, 403)
@@ -67,6 +71,7 @@ class EmailFlowTests(TestCase):
         self.client.force_authenticate(self.user)
         self.assertEqual(self.client.get("/api/v1/auth/kyc/").status_code, 200)
 
+    # Verify that email change revokes verification and old link.
     def test_email_change_revokes_verification_and_old_link(self):
         email_services.send_verification_email(self.user)
         old_link = self.emailed_token()
@@ -78,6 +83,7 @@ class EmailFlowTests(TestCase):
         self.assertEqual(mail.outbox[-1].to, ["changed@example.com"])
         self.assertEqual(self.client.post("/api/v1/auth/email/verification/confirm/", old_link).status_code, 400)
 
+    # Verify that reset is single use and revokes old access and refresh.
     def test_reset_is_single_use_and_revokes_old_access_and_refresh(self):
         tokens = services.issue_tokens_for_user(self.user)
         payload = self.request_reset()
@@ -92,6 +98,7 @@ class EmailFlowTests(TestCase):
         self.assertEqual(self.client.get("/api/v1/auth/me/").status_code, 401)
         self.assertEqual(self.client.post("/api/v1/auth/token/refresh/", {"refresh": tokens["refresh"]}).status_code, 401)
 
+    # Verify that unknown and google only accounts have same reset response.
     def test_unknown_and_google_only_accounts_have_same_reset_response(self):
         known = self.client.post("/api/v1/auth/password/reset/", {"email": self.user.email})
         count = len(mail.outbox)
@@ -102,6 +109,7 @@ class EmailFlowTests(TestCase):
         self.assertEqual(known.data, google.data)
         self.assertEqual(len(mail.outbox), count)
 
+    # Verify that tokens expire and purposes cannot be swapped.
     def test_tokens_expire_and_purposes_cannot_be_swapped(self):
         reset = self.request_reset()
         self.assertEqual(self.client.post("/api/v1/auth/email/verification/confirm/", reset).status_code, 400)
@@ -117,6 +125,7 @@ class EmailFlowTests(TestCase):
         with patch.object(email_services.default_token_generator, "_now", return_value=future):
             self.assertEqual(self.client.post("/api/v1/auth/password/reset/confirm/", reset).status_code, 400)
 
+    # Verify that weak password and bad identifiers do not change account.
     def test_weak_password_and_bad_identifiers_do_not_change_account(self):
         payload = self.request_reset()
         payload.update(new_password="12345678", new_password_confirm="12345678")
@@ -125,11 +134,13 @@ class EmailFlowTests(TestCase):
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password("Original-Password-123"))
 
+    # Verify that verified google claim marks matching address verified.
     def test_verified_google_claim_marks_matching_address_verified(self):
         claims = {"sub": "google-subject", "email": "google@example.com", "email_verified": True}
         with patch("apps.accounts.services.verify_google_id_token", return_value=claims):
             user, _ = services.google_authenticate(token="test")
             self.assertTrue(user.email_verified)
             services.update_profile(user=user, email="different@example.com")
-            user, _ = services.google_authenticate(token="test")
-            self.assertFalse(user.email_verified)
+            # An old Google address cannot reverify or log in to a changed email account.
+            with self.assertRaises(PermissionDenied):
+                services.google_authenticate(token="test")

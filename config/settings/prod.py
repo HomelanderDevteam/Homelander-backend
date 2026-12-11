@@ -4,10 +4,32 @@ import os
 from django.core.exceptions import ImproperlyConfigured
 
 from .base import *  # noqa: F401,F403
-from .base import MIDDLEWARE, ALLOWED_HOSTS, SECRET_KEY, env_bool, env_list
+from .base import (
+    AUTH_COOKIE_SAMESITE,
+    AUTH_COOKIE_SECURE,
+    CORS_ALLOW_ALL_ORIGINS,
+    CORS_ALLOWED_ORIGINS,
+    CSRF_TRUSTED_ORIGINS,
+    FRONTEND_BASE_URL,
+    MIDDLEWARE,
+    ALLOWED_HOSTS,
+    SECRET_KEY,
+    env_bool,
+    env_list,
+)
 
 if not SECRET_KEY:
     raise ImproperlyConfigured("SECRET_KEY environment variable is required in production.")
+if not os.environ.get("EMAIL_HOST"):
+    raise ImproperlyConfigured("EMAIL_HOST must be configured for verification and password reset emails.")
+if not FRONTEND_BASE_URL or "localhost" in FRONTEND_BASE_URL:
+    raise ImproperlyConfigured("FRONTEND_BASE_URL must point to the deployed frontend.")
+if not CORS_ALLOWED_ORIGINS or not CSRF_TRUSTED_ORIGINS:
+    raise ImproperlyConfigured("Explicit CORS_ALLOWED_ORIGINS and CSRF_TRUSTED_ORIGINS are required.")
+if CORS_ALLOW_ALL_ORIGINS:
+    raise ImproperlyConfigured("CORS_ALLOW_ALL_ORIGINS must be false in production.")
+if AUTH_COOKIE_SAMESITE.lower() == "none" and not AUTH_COOKIE_SECURE:
+    raise ImproperlyConfigured("AUTH_COOKIE_SECURE must be true when SameSite=None is used.")
 
 DEBUG = False
 

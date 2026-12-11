@@ -88,8 +88,8 @@ Base path: `/api/v1/auth/`. Send JSON. Protected endpoints need the header `Auth
 
 | Method | Path | Needs login | What it does |
 |---|---|---|---|
-| POST | `register/` | no | Create account and log in. Returns `201` |
-| POST | `login/` | no | Log in with email |
+| POST | `register/` | no | Create account and send verification email. Returns `201` |
+| POST | `login/` | no | Log in after email verification |
 | POST | `token/refresh/` | no | Exchange refresh token for new tokens |
 | POST | `logout/` | no | Blacklist the refresh token |
 | GET | `me/` | yes | My profile |
@@ -103,12 +103,26 @@ POST /api/v1/auth/register/
   "email": "ada@example.com",            // required; phone_number is optional
   "password": "Sup3r-Secret-Pass", "password_confirm": "Sup3r-Secret-Pass" }
 ```
-Response `201`:
+Response `201` (no session until email is verified):
 ```json
-{ "user": { "id": "uuid", "first_name": "Ada", "last_name": "Obi", "full_name": "Ada Obi",
-            "phone_number": "+2348012345678", "email": "ada@example.com",
-            "is_staff": false, "date_joined": "..." },
-  "access": "<short-lived token>", "refresh": "<longer-lived token>" }
+{
+  "detail": "Account created. Check your email to verify it before signing in.",
+  "user": {
+    "id": "uuid",
+    "user_id": "HML-USR-000001",
+    "role": "USER",
+    "first_name": "Ada",
+    "last_name": "Obi",
+    "full_name": "Ada Obi",
+    "phone_number": "+2348012345678",
+    "email": "ada@example.com",
+    "email_verified": false,
+    "is_staff": false,
+    "is_active": true,
+    "date_joined": "...",
+    "custom_roles": []
+  }
+}
 ```
 Phone numbers can be typed as `08012345678`, `+2348012345678`, `0801 234 5678` and are stored as `+2348012345678`.
 
@@ -117,7 +131,7 @@ Phone numbers can be typed as `08012345678`, `+2348012345678`, `0801 234 5678` a
 POST /api/v1/auth/login/
 { "email": "ada@example.com", "password": "Sup3r-Secret-Pass" }
 ```
-`email` is the required login identifier. Response `200` has the same shape as register.
+Use `email` or `identifier` (email, phone or public user ID). After verification, login returns the user profile plus `access` and `refresh` for native clients.
 
 ### Refresh, logout
 ```json
@@ -131,12 +145,12 @@ The refresh token **rotates**: each refresh returns a new one and the old one st
 |---|---|---|
 | 400 | Invalid data | `{ "phone_number": ["..."], "password": ["..."] }` (field name -> messages) |
 | 401 | Not logged in, bad token, wrong login | `{ "detail": "..." }` |
-| 403 | Account deactivated | `{ "detail": "..." }` |
+| 403 | Account deactivated, email unverified, or permission denied | `{ "detail": "..." }` |
 | 409 | Duplicate account (race) | `{ "detail": "..." }` |
 | 429 | Too many attempts, slow down | `{ "detail": "..." }` |
 
 ### What the frontend should do
-1. After login/register, store `access` and `refresh` in secure storage (Flutter: `flutter_secure_storage`).
+1. After email verification and login, store `access` and `refresh` in secure storage (Flutter: `flutter_secure_storage`).
 2. Send `Authorization: Bearer <access>` on every protected request.
 3. On a `401` from a protected endpoint: call `token/refresh/` once, save the new tokens, repeat the request. If refresh also returns `401`, send the user to the login screen.
 4. On logout: call `logout/` with the refresh token, then delete both tokens locally.
@@ -183,13 +197,14 @@ The current API requires email, accepts an optional phone number, and logs in wi
 
 ## Email verification and password recovery
 
-Registration sends a verification email while returning login tokens. The profile now includes the read-only `email_verified` flag. Unverified accounts can log in and edit their profile, but both KYC endpoints return 403 until their current email is verified. Changing the email clears verification and sends a new link. Google authentication verifies only an address matching Google's verified email claim. Existing accounts start unverified after migration 0005 and can request a link; no prior verification is assumed.
+Registration sends a verification email and returns the user profile without login tokens. The profile includes the read-only `email_verified` flag. Unverified accounts must confirm their email before login, and both KYC endpoints require a verified current address. Changing the email clears verification, revokes sessions, and sends a new link. Google authentication verifies only an address matching Google's verified email claim. Migration 0005 initially marks legacy accounts unverified; the later role migrations preserve whatever verification status they already have.
 
 All paths below are relative to `/api/v1/auth/` and accept POST requests:
 
 | Path | Authentication | Request |
 |---|---|---|
 | `email/verification/send/` | Bearer token | Empty body; sends to the current account's stored email |
+| `email/verification/resend/` | Public | `{"email": "ada@example.com"}`; generic response for unknown/verified accounts |
 | `email/verification/confirm/` | Emailed credential | `{"uid": "...", "token": "..."}` |
 | `password/reset/` | Public | `{"email": "ada@example.com"}` |
 | `password/reset/confirm/` | Emailed credential | `{"uid": "...", "token": "...", "new_password": "...", "new_password_confirm": "..."}` |
@@ -200,4 +215,16 @@ Set `EMAIL_VERIFICATION_URL` and `PASSWORD_RESET_URL` to your actual frontend pa
 
 Links expire after `EMAIL_TOKEN_TIMEOUT_SECONDS` (default 3600). Verification and reset tokens have different signing purposes and cannot be substituted. Verification links stop working after confirmation or email/password changes. Reset links stop working after a successful reset, email/password changes, or a later login. Password reset validates password strength, revokes existing sessions, and requires the user to log in again; it does not mark email verified. Google-only users continue signing in through Google. Unknown and ineligible accounts receive the same reset request response with no email sent.
 
-Resends are limited to five per hour per authenticated user; reset requests are limited to five per hour per anonymous client, and confirmation attempts to twenty per hour. These use Django's configured cache; use a shared cache across production workers for consistent counters. Run `python manage.py migrate` before serving the new code.
+Resends are limited to five per hour per authenticated user or public client; reset requests are limited to five per hour per anonymous client, and confirmation attempts to twenty per hour. These use Django's configured cache; use a shared cache across production workers for consistent counters. Run `python manage.py migrate` before serving the new code.
+
+## Account roles and custom dashboard authentication
+
+The integrated role branch includes both PR 2 and PR 3. Accounts have `USER`, `ADMIN`, or `SUPER_ADMIN` levels plus stable public IDs such as `HML-USR-000001`. Django's staff and superuser flags follow the account level. Custom roles are additional assignments: marketplace roles apply to normal users, operational roles apply to Admins, and custom roles may apply to either. Super Admins manage roles and assignments; changes invalidate existing sessions and are audited.
+
+`POST /api/v1/auth/login/` accepts `identifier` (email, phone, or public ID) and `password`. The original `email` field is also accepted for compatibility. Shared login accepts any account level and returns the actual backend role. Dedicated `admin/login/` and `super-admin/login/` reject a mismatched level. Unverified accounts receive 403: use the public `email/verification/resend/` endpoint when the first email is lost. `email/verification/confirm/` verifies without signing in; the role branch's `email/verify/` alias verifies and issues a session. Both use the same single-use verification token. `password/reset/request/` aliases the existing reset request; confirmation remains `password/reset/confirm/` with `new_password` and `new_password_confirm`.
+
+Native/Postman clients without an Origin header receive access and refresh tokens in JSON and send `Authorization: Bearer <access>`. Browser clients sending an Origin use HttpOnly cookies. First GET `/api/v1/auth/csrf/`, retain the CSRF cookie, and send the returned `csrfToken` as `X-CSRFToken` on unsafe requests, including login. Send cookies using credentials mode. Configure `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS`, `FRONTEND_BASE_URL`, and cookie security for the dashboard. Production requires explicit origins, SMTP configuration, and a deployed frontend URL. Refreshing or logging out using a cookie requires CSRF even when a client omits Origin.
+
+Super Admin endpoints under `/api/v1/auth/` include `admins/`, `super-admins/`, `roles/`, `permissions/`, `users/<uuid>/role/`, `users/<uuid>/access-roles/`, `role-assignments/history/`, and `audit/`. User viewing/status management is controlled by `users.view` and `users.manage_status`. Admins without operational role assignments retain the branch's legacy ability to manage normal users; operational assignments replace that fallback, and disabling such an assignment does not expand access. Other catalog permissions describe future modules and remain unavailable for assignment.
+
+Migrations 0006–0010 extend the already deployed `0005_user_email_verified`, backfill public IDs/account levels from existing Django flags, and seed roles and permissions. Do not fake these migrations or replace an already applied 0005 migration. Back up the database before upgrading. The owner/agent application branch is not part of this integration.

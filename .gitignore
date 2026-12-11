@@ -8,3 +8,6 @@ staticfiles/
 .idea/
 .vscode/
 private_media/
+
+# Local database safety copies must never be committed.
+*.sqlite3.bak

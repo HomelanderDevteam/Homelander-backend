@@ -15,13 +15,13 @@ class EmailRequestSerializer(serializers.Serializer):
     email = serializers.EmailField(max_length=255)
 
 
-class EmailTokenSerializer(serializers.Serializer):
+class EmailLinkTokenSerializer(serializers.Serializer):
     # Both values come from the emailed frontend link query parameters.
     uid = serializers.CharField(max_length=100)
     token = serializers.CharField(max_length=200)
 
 
-class PasswordResetConfirmSerializer(EmailTokenSerializer):
+class PasswordResetConfirmSerializer(EmailLinkTokenSerializer):
     # Keep new password values out of serialized responses and generated examples.
     new_password = serializers.CharField(write_only=True)
     new_password_confirm = serializers.CharField(write_only=True)
@@ -39,13 +39,28 @@ class VerificationSendView(APIView):
         return Response({"detail": "If verification is needed, an email has been requested."})
 
 
+class VerificationResendView(PublicAPIView):
+    """An unverified user cannot log in yet, so allow a generic email-based resend."""
+    throttle_scope = "email_verification"
+
+    @extend_schema(request=EmailRequestSerializer, responses={200: OpenApiResponse(description="Verification requested")}, tags=["Authentication"])
+    def post(self, request):
+        serializer = EmailRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        from .models import User
+        user = User.objects.filter(email=serializer.validated_data["email"].strip().lower()).first()
+        if user:
+            email_services.send_verification_email(user)
+        return Response({"detail": "If verification is needed, an email has been requested."})
+
+
 class VerificationConfirmView(PublicAPIView):
     throttle_scope = "email_confirm"
 
-    @extend_schema(request=EmailTokenSerializer, responses={200: OpenApiResponse(description="Email verified")}, tags=["Authentication"])
+    @extend_schema(request=EmailLinkTokenSerializer, responses={200: OpenApiResponse(description="Email verified")}, tags=["Authentication"])
     def post(self, request):
         # The signed link is the credential, so an expired bearer token is irrelevant.
-        serializer = EmailTokenSerializer(data=request.data)
+        serializer = EmailLinkTokenSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         email_services.verify_email(**serializer.validated_data)
         return Response({"detail": "Email verified."})

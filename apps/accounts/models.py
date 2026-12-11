@@ -1,19 +1,88 @@
-# Database records and constraints owned by this feature.
 import uuid
+import os
 
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
-import os
 
 from common.phone import normalize_phone
 
 from .managers import UserManager
 
+
 # Use one lowercase, whitespace-free representation for account email.
 def _clean_email(value):
     return (value or "").strip().lower()
+
+
+# Allocate public IDs independently for each account level under a database lock.
+class RoleIdSequence(models.Model):
+    role = models.CharField(max_length=20, unique=True)
+    next_value = models.PositiveBigIntegerField(default=1)
+
+
+# Store permission codes; inactive entries do not grant access.
+class AccountPermission(models.Model):
+    code = models.CharField(max_length=80, unique=True)
+    name = models.CharField(max_length=100)
+    description = models.CharField(max_length=255, blank=True)
+    group = models.CharField(max_length=80)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["group", "name"]
+
+    def __str__(self):
+        return self.code
+
+
+# Group supported permissions with marketplace, operational, or custom assignment rules.
+class CustomAccountRole(models.Model):
+    class Category(models.TextChoices):
+        MARKETPLACE = "MARKETPLACE", "Marketplace"
+        OPERATIONAL = "OPERATIONAL", "Operational"
+        CUSTOM = "CUSTOM", "Custom"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    key = models.SlugField(max_length=60, unique=True)
+    name = models.CharField(max_length=80, unique=True)
+    description = models.CharField(max_length=255, blank=True)
+    category = models.CharField(
+        max_length=20,
+        choices=Category.choices,
+        default=Category.CUSTOM,
+    )
+    permission_records = models.ManyToManyField(
+        AccountPermission,
+        blank=True,
+        related_name="roles",
+    )
+    is_system = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True)
+    created_by = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="created_account_roles",
+    )
+    updated_by = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="updated_account_roles",
+    )
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self):
+        return self.name
 
 
 # Account identity, login fields, and Django permission flags.
@@ -30,6 +99,18 @@ class User(AbstractBaseUser, PermissionsMixin):
         editable=False,
     )
 
+    class Role(models.TextChoices):
+        USER = "USER", "User"
+        ADMIN = "ADMIN", "Admin"
+        SUPER_ADMIN = "SUPER_ADMIN", "Super Admin"
+
+    user_id = models.CharField(max_length=32, unique=True, editable=False)
+    role = models.CharField(max_length=20, choices=Role.choices, default=Role.USER)
+    custom_roles = models.ManyToManyField(
+        CustomAccountRole,
+        blank=True,
+        related_name="users",
+    )
     first_name = models.CharField(max_length=100)
     last_name = models.CharField(max_length=100)
 
@@ -45,7 +126,6 @@ class User(AbstractBaseUser, PermissionsMixin):
         blank=True,
     )
 
-    # NULL lets multiple accounts omit a phone number despite its uniqueness constraint.
     phone_number = models.CharField(
         max_length=20,
         unique=True,
@@ -54,8 +134,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     )
 
     is_active = models.BooleanField(default=True)
-    # Verification applies to the current email address, not just the account.
     email_verified = models.BooleanField(default=False)
+    auth_version = models.PositiveIntegerField(default=0)
     is_staff = models.BooleanField(default=False)
     date_joined = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
@@ -72,7 +152,7 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     # Provide a readable label for staff screens and Django object displays.
     def __str__(self):
-        return f"{self.full_name} ({self.email})"
+        return f"{self.full_name} ({self.user_id})"
 
     # Build the display name without leaving whitespace when a name is absent.
     @property
@@ -93,20 +173,124 @@ class User(AbstractBaseUser, PermissionsMixin):
         else:
             self.phone_number = None
 
-
     # Normalize account data before persistence.
     def save(self, *args, **kwargs):
-        # Normalize direct ORM writes as well as API and admin submissions.
-        self.clean()
+        self.email = _clean_email(self.email)
+        if not self.email:
+            raise ValidationError({"email": "An email address is required."})
+        if self.phone_number:
+            try:
+                self.phone_number = normalize_phone(self.phone_number)
+            except ValueError as exc:
+                raise ValidationError({"phone_number": str(exc)})
+        else:
+            self.phone_number = None
+
+        # Verification belongs to the stored address and cannot survive an email change.
         if not self._state.adding:
             previous_email = type(self).objects.filter(pk=self.pk).values_list("email", flat=True).first()
             if previous_email != self.email:
                 self.email_verified = False
                 if kwargs.get("update_fields") is not None:
                     kwargs["update_fields"] = set(kwargs["update_fields"]) | {"email_verified"}
-        if not self.email:
-            raise ValidationError({"email": "An email address is required."})
+
+        if self.role == self.Role.SUPER_ADMIN:
+            self.is_staff = True
+            self.is_superuser = True
+        elif self.role == self.Role.ADMIN:
+            self.is_staff = True
+            self.is_superuser = False
+        else:
+            self.is_staff = False
+            self.is_superuser = False
+
+        if kwargs.get("update_fields") is not None:
+            kwargs["update_fields"] = set(kwargs["update_fields"]) | {"is_staff", "is_superuser"}
+
+        if not self.user_id:
+            from django.db import transaction
+
+            with transaction.atomic():
+                sequence = RoleIdSequence.objects.select_for_update().get(role=self.role)
+                self.user_id = f"HML-{self.role_prefix}-{sequence.next_value:06d}"
+                sequence.next_value += 1
+                sequence.save(update_fields=["next_value"])
+                super().save(*args, **kwargs)
+            return
+
         super().save(*args, **kwargs)
+
+    @property
+    def role_prefix(self):
+        return {
+            self.Role.USER: "USR",
+            self.Role.ADMIN: "ADM",
+            self.Role.SUPER_ADMIN: "SAD",
+        }[self.role]
+
+    # Evaluate active role and permission records rather than trusting JWT role claims.
+    def has_access_permission(self, permission):
+        return self.custom_roles.filter(
+            is_active=True,
+            permission_records__code=permission,
+            permission_records__is_active=True,
+        ).exists()
+
+
+# Preserve assignment and revocation history even if a role is later deleted.
+class RoleAssignmentHistory(models.Model):
+    class Action(models.TextChoices):
+        ASSIGNED = "ASSIGNED", "Assigned"
+        REVOKED = "REVOKED", "Revoked"
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.PROTECT,
+        related_name="role_assignment_history",
+    )
+    role = models.ForeignKey(
+        CustomAccountRole,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="assignment_history",
+    )
+    role_key = models.SlugField(max_length=60)
+    role_name = models.CharField(max_length=80)
+    action = models.CharField(max_length=10, choices=Action.choices)
+    actor = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="role_assignment_actions",
+    )
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "created_at"]),
+            models.Index(fields=["role", "created_at"]),
+        ]
+
+# Record the actor and target of security-sensitive account operations.
+class SecurityAuditEvent(models.Model):
+    actor = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="security_events",
+    )
+    action = models.CharField(max_length=64)
+    target_user_id = models.CharField(max_length=32, blank=True)
+    details = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
 
 # Generate an unpredictable filename under the submitting user's private directory.
 def kyc_upload_path(instance, filename):
@@ -156,7 +340,6 @@ class KYCSubmission(models.Model):
         if self.status == self.Status.REJECTED and not (self.rejection_reason or "").strip():
             raise ValidationError({"rejection_reason": "Give a reason when rejecting."})
         if self.pk:
-            # Reviewed decisions are terminal when validated through the admin form.
             previous = (
                 KYCSubmission.objects.filter(pk=self.pk).values_list("status", flat=True).first()
             )

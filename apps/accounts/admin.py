@@ -1,4 +1,3 @@
-# Staff administration and permission-protected operations.
 import os
 
 from django.contrib import admin
@@ -12,7 +11,8 @@ from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html
 
-from .models import KYCDocument, KYCSubmission, User
+from . import services
+from .models import KYCDocument, KYCSubmission, SecurityAuditEvent, User
 
 
 
@@ -21,7 +21,7 @@ class UserCreationForm(BaseUserCreationForm):
     # Configure UserCreationForm fields, database options, or serializer exposure.
     class Meta:
         model = User
-        fields = ("email", "first_name", "last_name", "phone_number")
+        fields = ("email", "first_name", "last_name", "phone_number", "role")
 
 
 # Use the custom account model in the Django change form.
@@ -39,34 +39,36 @@ class UserAdmin(DjangoUserAdmin):
     ordering = ("-date_joined",)
 
     list_display = (
+        "user_id",
         "email",
         "full_name",
+        "role",
         "phone_number",
+        "email_verified",
         "is_active",
         "is_staff",
         "date_joined",
     )
 
-    list_filter = ("is_active", "is_staff", "is_superuser", "date_joined")
+    list_filter = ("role", "email_verified", "is_active", "date_joined")
     search_fields = ("email", "first_name", "last_name", "phone_number")
-    # Staff can inspect proof status; only the verification flow grants it.
-    readonly_fields = ("last_login", "date_joined", "updated_at", "email_verified")
+    # Proof comes from verification links or the trusted account-creation workflow.
+    readonly_fields = ("user_id", "last_login", "date_joined", "updated_at", "email_verified", "is_staff", "is_superuser")
 
     fieldsets = (
-        (None, {"fields": ("email", "password")}),
-        ("Personal info", {"fields": ("first_name", "last_name", "phone_number", "email_verified")}),
+        (None, {"fields": ("user_id", "email", "password")}),
+        ("Personal info", {"fields": ("first_name", "last_name", "phone_number")}),
         (
-            "Permissions",
+            "Account access",
             {
                 "fields": (
                     "is_active",
-                    "is_staff",
-                    "is_superuser",
-                    "groups",
-                    "user_permissions",
+                    "email_verified",
+                    "role",
                 )
             },
         ),
+        ("Django permissions", {"fields": ("is_staff", "is_superuser", "groups", "user_permissions")}),
         ("Important dates", {"fields": ("last_login", "date_joined", "updated_at")}),
     )
 
@@ -80,6 +82,7 @@ class UserAdmin(DjangoUserAdmin):
                     "first_name",
                     "last_name",
                     "phone_number",
+                    "role",
                     "password1",
                     "password2",
                 ),
@@ -89,17 +92,81 @@ class UserAdmin(DjangoUserAdmin):
 
     actions = ["activate_users", "deactivate_users"]
 
+    def get_readonly_fields(self, request, obj=None):
+        # A delegated Django staff user must not promote themselves through the role field.
+        fields = super().get_readonly_fields(request, obj)
+        if request.user.role != User.Role.SUPER_ADMIN:
+            return (*fields, "role")
+        return fields
+
+    def has_add_permission(self, request):
+        return request.user.role == User.Role.SUPER_ADMIN and super().has_add_permission(request)
+
+    def save_model(self, request, obj, form, change):
+        previous = User.objects.filter(pk=obj.pk).first() if change else None
+        super().save_model(request, obj, form, change)
+        if previous is None:
+            services.log_security_event(request.user, "administrative_account_created", obj, {"role": obj.role})
+        else:
+            # Django's staff interface must revoke sessions just like the custom panel API.
+            if previous.role != obj.role or previous.email != obj.email or previous.is_active != obj.is_active:
+                services.revoke_all_tokens(obj)
+            if previous.email != obj.email:
+                services.send_verification_email(obj)
+            if previous.role != obj.role:
+                services.log_security_event(
+                    request.user, "account_role_changed", obj, {"from": previous.role, "to": obj.role}
+                )
+            if previous.is_active != obj.is_active:
+                services.log_security_event(
+                    request.user, "account_activation_changed", obj, {"is_active": obj.is_active}
+                )
+
     # Restore account access for selected records in one database update.
     @admin.action(description="Activate selected users")
     def activate_users(self, request, queryset):
-        updated = queryset.update(is_active=True)
+        updated = 0
+        for user in queryset:
+            if not user.is_active:
+                user.is_active = True
+                user.save(update_fields=["is_active", "updated_at"])
+                services.log_security_event(
+                    request.user, "account_activation_changed", user, {"is_active": True}
+                )
+                updated += 1
         self.message_user(request, f"{updated} user(s) activated.")
 
     # Disable selected accounts while excluding the administrator making the request.
     @admin.action(description="Deactivate selected users")
     def deactivate_users(self, request, queryset):
-        updated = queryset.exclude(pk=request.user.pk).update(is_active=False)
+        updated = 0
+        for user in queryset.exclude(pk=request.user.pk):
+            if user.is_active:
+                user.is_active = False
+                user.save(update_fields=["is_active", "updated_at"])
+                services.revoke_all_tokens(user)
+                services.log_security_event(
+                    request.user, "account_activation_changed", user, {"is_active": False}
+                )
+                updated += 1
         self.message_user(request, f"{updated} user(s) deactivated.")
+
+
+@admin.register(SecurityAuditEvent)
+class SecurityAuditEventAdmin(admin.ModelAdmin):
+    list_display = ("created_at", "actor", "action", "target_user_id")
+    list_filter = ("action", "created_at")
+    search_fields = ("action", "target_user_id", "actor__user_id")
+    readonly_fields = ("actor", "action", "target_user_id", "details", "created_at")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 # Display document metadata and protected download links without allowing edits.

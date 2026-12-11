@@ -3,15 +3,13 @@ services:
   - type: web
     name: homelander-api
     runtime: python
-    # Persistent KYC storage requires a paid service plan with disk support.
+    # KYC files must survive web instance replacement.
     plan: starter
     disk:
       name: private-kyc
       mountPath: /var/data/private_media
       sizeGB: 1
-    # Install pinned packages and gather admin assets during the build.
     buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
-    # Start only after migrations and the optional initial admin command succeed.
     startCommand: python manage.py migrate --noinput && python manage.py ensure_superuser && gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2
     healthCheckPath: /api/health/
     envVars:
@@ -22,12 +20,22 @@ services:
       - key: SECRET_KEY
         generateValue: true
       - key: DATABASE_URL
-        # Use the managed database connection rather than a local SQLite file.
         fromDatabase:
           name: homelander-db
           property: connectionString
       - key: CORS_ALLOW_ALL_ORIGINS
-        value: "true"          # tighten to CORS_ALLOWED_ORIGINS before real launch
+        value: "false"
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: CSRF_TRUSTED_ORIGINS
+        sync: false
+      - key: FRONTEND_BASE_URL
+        sync: false
+      - key: AUTH_COOKIE_SECURE
+        value: "true"
+      - key: AUTH_COOKIE_SAMESITE
+        value: "None"
+      # Private KYC storage remains on the mounted disk after replacing the web instance.
       - key: MEDIA_ROOT
         value: /var/data/private_media
       - key: SECURE_SSL_REDIRECT
@@ -36,27 +44,25 @@ services:
         sync: false            # you will be asked for this in the dashboard
       - key: ADMIN_PASSWORD
         sync: false
-      # Supply a verified sender and provider credentials before enabling email flows.
       - key: EMAIL_HOST
         sync: false
+      - key: EMAIL_PORT
+        value: "587"
       - key: EMAIL_HOST_USER
         sync: false
       - key: EMAIL_HOST_PASSWORD
         sync: false
+      - key: EMAIL_USE_TLS
+        value: "true"
       - key: DEFAULT_FROM_EMAIL
         sync: false
-      # These HTTPS frontend pages collect confirmation and POST to the API.
+      # Links target frontend forms; these values are never accepted from API requests.
       - key: EMAIL_VERIFICATION_URL
         sync: false
       - key: PASSWORD_RESET_URL
         sync: false
 
 databases:
-  # Database storage is separate from the disk holding private document files.
+  # The database has its own storage; only the web service mounts the KYC disk.
   - name: homelander-db
-    # Persistent KYC storage requires a paid service plan with disk support.
-    plan: starter
-    disk:
-      name: private-kyc
-      mountPath: /var/data/private_media
-      sizeGB: 1
+    plan: free

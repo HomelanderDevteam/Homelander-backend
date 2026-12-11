@@ -1,22 +1,26 @@
 
-"""Create the first admin from environment variables.
+"""Create the initial Super Admin from controlled environment variables.
 
 Required: ADMIN_EMAIL, ADMIN_PASSWORD
 Optional: ADMIN_FIRST_NAME, ADMIN_LAST_NAME
 
-Safe to run on every deploy: it does nothing if the email already exists.
+Safe to rerun: an existing Super Admin is left unchanged; an existing lower-privilege
+account is never promoted implicitly.
 """
 
 import os
 
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 
+from apps.accounts import services
 from apps.accounts.models import User
 
 
 # Create the initial administrator from deployment environment variables.
 class Command(BaseCommand):
-    help = "Create a superuser from ADMIN_* environment variables if it does not exist."
+    help = "Create the initial Super Admin from ADMIN_* environment variables."
 
     # Read deployment credentials and skip creating a duplicate account.
     def handle(self, *args, **options):
@@ -28,16 +32,28 @@ class Command(BaseCommand):
                 "ADMIN_EMAIL / ADMIN_PASSWORD not set; skipping."
             )
             return
+        try:
+            validate_password(password)
+        except ValidationError as exc:
+            raise CommandError("ADMIN_PASSWORD does not meet the configured password policy.") from exc
 
-        if User.objects.filter(email=email).exists():
-            self.stdout.write("Admin user already exists; skipping.")
+        existing = User.objects.filter(email=email).first()
+        if existing:
+            if existing.role != User.Role.SUPER_ADMIN:
+                raise CommandError(
+                    "ADMIN_EMAIL belongs to an existing non-Super Admin account; "
+                    "use the authenticated Super Admin management API instead."
+                )
+            self.stdout.write("Initial Super Admin already exists; skipping.")
             return
 
-        User.objects.create_superuser(
+        user = User.objects.create_superuser(
             email=email,
             password=password,
             first_name=os.environ.get("ADMIN_FIRST_NAME", "Admin"),
             last_name=os.environ.get("ADMIN_LAST_NAME", "User"),
+            email_verified=True,
         )
+        services.log_security_event(None, "initial_super_admin_created", user, {"role": user.role})
 
-        self.stdout.write(self.style.SUCCESS("Admin user created."))
+        self.stdout.write(self.style.SUCCESS("Initial Super Admin created."))

@@ -78,6 +78,9 @@ def verify_email(*, uid, token):
         raise ValidationError({"token": "Invalid or expired link."})
     user.email_verified = True
     user.save(update_fields=["email_verified", "updated_at"])
+    # Both API route spellings share the same audit event and single-use state change.
+    from .services import log_security_event
+    log_security_event(None, "email_verified", user)
     return user
 
 
@@ -96,5 +99,6 @@ def reset_password(*, uid, token, new_password, new_password_confirm):
     user.set_password(new_password)
     user.save(update_fields=["password", "updated_at"])
     # Password claims revoke access tokens; blacklist all outstanding refresh tokens too.
-    from .services import revoke_all_tokens
+    from .services import revoke_all_tokens, log_security_event
     revoke_all_tokens(user)
+    log_security_event(None, "password_reset", user)

@@ -142,7 +142,7 @@ DEFAULT_PHONE_COUNTRY_CODE = os.environ.get("DEFAULT_PHONE_COUNTRY_CODE", "234")
 # Django REST Framework
 # ---------------------------------------------------------------------------
 REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework_simplejwt.authentication.JWTAuthentication"],
+    "DEFAULT_AUTHENTICATION_CLASSES": ["apps.accounts.authentication.CookieJWTAuthentication"],
     # Secure by default: every endpoint needs login unless it says AllowAny.
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
@@ -177,6 +177,11 @@ SIMPLE_JWT = {
 
 # Generate the schema consumed by Swagger and ReDoc from endpoint annotations.
 SPECTACULAR_SETTINGS = {
+    # Role creation accepts a subset; give it a distinct schema enum name.
+    "ENUM_NAME_OVERRIDES": {
+        "AccountRoleCategoryEnum": [("MARKETPLACE", "Marketplace"), ("OPERATIONAL", "Operational"), ("CUSTOM", "Custom")],
+        "CreatableRoleCategoryEnum": [("CUSTOM", "Custom"), ("OPERATIONAL", "Operational")],
+    },
     "TITLE": "HomeLander API",
     "DESCRIPTION": "Backend API for the HomeLander property platform.",
     "VERSION": "0.1.0",
@@ -199,3 +204,12 @@ LOGGING = {
     "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "simple"}},
     "root": {"handlers": ["console"], "level": os.environ.get("LOG_LEVEL", "INFO")},
 }
+
+# Browser sessions use HttpOnly JWT cookies; native clients may continue using Bearer tokens.
+FRONTEND_BASE_URL = os.environ.get("FRONTEND_BASE_URL", "http://localhost:5173")
+AUTH_COOKIE_SECURE = env_bool("AUTH_COOKIE_SECURE", not DEBUG)
+AUTH_COOKIE_SAMESITE = os.environ.get("AUTH_COOKIE_SAMESITE", "Lax")
+CSRF_COOKIE_SECURE = AUTH_COOKIE_SECURE
+CSRF_COOKIE_SAMESITE = AUTH_COOKIE_SAMESITE
+CORS_ALLOW_CREDENTIALS = True
+CSRF_TRUSTED_ORIGINS = env_list("CSRF_TRUSTED_ORIGINS")
