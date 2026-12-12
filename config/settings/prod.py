@@ -39,17 +39,25 @@ MIDDLEWARE.insert(1, "whitenoise.middleware.WhiteNoiseMiddleware")
 
 # Render (and similar hosts) tell us the public hostname through an environment variable.
 render_host = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
+
 if render_host:
     ALLOWED_HOSTS = list(ALLOWED_HOSTS) + [render_host]
-    CSRF_TRUSTED_ORIGINS = [f"https://{render_host}"]
-CSRF_TRUSTED_ORIGINS = list(globals().get("CSRF_TRUSTED_ORIGINS", [])) + env_list("CSRF_TRUSTED_ORIGINS")
+
+CSRF_TRUSTED_ORIGINS = list(CSRF_TRUSTED_ORIGINS) + env_list(
+    "CSRF_TRUSTED_ORIGINS"
+)
+
+if render_host:
+    CSRF_TRUSTED_ORIGINS.append(f"https://{render_host}")
+
+CSRF_TRUSTED_ORIGINS = list(dict.fromkeys(CSRF_TRUSTED_ORIGINS))
 
 # Behind a proxy that terminates HTTPS.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", False)
 SECURE_REDIRECT_EXEMPT = [r"^api/health/$"]
-SESSION_COOKIE_SECURE = env_bool("SECURE_COOKIES", True)
-CSRF_COOKIE_SECURE = env_bool("SECURE_COOKIES", True)
+SESSION_COOKIE_SECURE = AUTH_COOKIE_SECURE
+CSRF_COOKIE_SECURE = AUTH_COOKIE_SECURE
 SECURE_HSTS_SECONDS = int(os.environ.get("SECURE_HSTS_SECONDS", "0"))
 
 STORAGES = {

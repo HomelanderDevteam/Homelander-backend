@@ -11,3 +11,4 @@ private_media/
 
 # Local database safety copies must never be committed.
 *.sqlite3.bak
+requirements_backup.txt
