@@ -4,6 +4,21 @@
 from .models import User
 
 
+def marketplace_users(role_key):
+    """A shared live eligibility query prevents disabled accounts/roles from publishing listings."""
+    return User.objects.filter(
+        is_active=True, email_verified=True, role=User.Role.USER,
+        kyc_submissions__status="APPROVED", custom_roles__key=role_key,
+        custom_roles__is_active=True, custom_roles__is_system=True,
+        custom_roles__category="MARKETPLACE",
+    ).distinct()
+
+
+def has_marketplace_access(user, role_key):
+    """Read current database proof rather than trusting stale profile/JWT role claims."""
+    return marketplace_users(role_key).filter(pk=user.pk).exists()
+
+
 # Read an account by its normalized email without changing stored data.
 def get_user_by_email(email):
     """Find a user by email. Returns None if nothing matches."""

@@ -589,16 +589,21 @@ class RoleAuthenticationTests(BaseAPITest):
         self.assertEqual(len(roles), 25)
         self.assertEqual(roles["buyer"]["category"], "MARKETPLACE")
         self.assertEqual(roles["property-manager"]["category"], "OPERATIONAL")
-        self.assertEqual(roles["property-manager"]["permissions"], [])
+        self.assertEqual(set(roles["property-manager"]["permissions"]), {
+            "properties.view", "properties.approve", "properties.reject", "properties.archive",
+        })
         self.assertTrue(roles["property-manager"]["is_system"])
 
         property_permission = next(
             permission
             for permission in catalog.data["available_permissions"]
-            if permission["code"] == "properties.approve"
+            if permission["code"] == "properties.delete"
         )
         self.assertFalse(property_permission["assignable"])
         self.assertFalse(property_permission["is_active"])
+        implemented = next(p for p in catalog.data["available_permissions"] if p["code"] == "properties.approve")
+        self.assertTrue(implemented["assignable"])
+        self.assertTrue(implemented["is_active"])
 
         protected_role_id = roles["property-manager"]["id"]
         denied_update = self.client.patch(

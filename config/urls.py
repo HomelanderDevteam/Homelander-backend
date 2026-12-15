@@ -11,6 +11,7 @@ urlpatterns = [
     # Feature APIs (one include per app)
     path("api/v1/auth/", include("apps.accounts.urls")),
     path("api/v1/applications/", include("apps.accounts.application_urls")),
+    path("api/v1/properties/", include("apps.properties.urls")),
     # API documentation for the frontend team
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),

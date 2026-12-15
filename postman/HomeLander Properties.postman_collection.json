@@ -1,0 +1,2027 @@
+{
+  "info": {
+    "name": "HomeLander ? Property listings (local)",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Use the existing account/KYC/application flow first. Set tokens for separate approved owner, approved agent and scoped property staff. Staff needs properties.view plus approve/reject/archive, or Super Admin. Omit Origin and clear authentication cookies when testing Bearer requests. Run manually in order: select a real photo in the upload request before sending. Examples contain representative fields, not every response field. Do not publish a copy containing real tokens."
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000",
+      "type": "string"
+    },
+    {
+      "key": "owner_access",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "agent_access",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "staff_access",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "owner_uuid",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "agent_uuid",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "listing_uuid",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "agent_listing_uuid",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "photo_uuid",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "authorization_uuid",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 Public browse",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"count\": 0,\n  \"next\": null,\n  \"previous\": null,\n  \"results\": []\n}"
+        }
+      ]
+    },
+    {
+      "name": "02 Owner creates draft",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/properties/my/",
+        "description": "Expected 201. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Three-bedroom apartment\",\n  \"description\": \"Bright apartment with parking.\",\n  \"listing_type\": \"SALE\",\n  \"property_type\": \"APARTMENT\",\n  \"price\": \"25000000.00\",\n  \"currency\": \"NGN\",\n  \"rent_period\": \"\",\n  \"address\": \"10 Example Street\",\n  \"city\": \"Lagos\",\n  \"state\": \"Lagos\",\n  \"country\": \"Nigeria\",\n  \"bedrooms\": 3,\n  \"bathrooms\": 2,\n  \"area_sqm\": \"120.00\",\n  \"amenities\": [\n    \"Parking\",\n    \"Water\"\n  ]\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 201', () => pm.response.to.have.status(201));",
+              "if (pm.response.code === 201) pm.collectionVariables.set('listing_uuid', pm.response.json().id);"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 201",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/properties/my/",
+            "description": "Expected 201. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Three-bedroom apartment\",\n  \"description\": \"Bright apartment with parking.\",\n  \"listing_type\": \"SALE\",\n  \"property_type\": \"APARTMENT\",\n  \"price\": \"25000000.00\",\n  \"currency\": \"NGN\",\n  \"rent_period\": \"\",\n  \"address\": \"10 Example Street\",\n  \"city\": \"Lagos\",\n  \"state\": \"Lagos\",\n  \"country\": \"Nigeria\",\n  \"bedrooms\": 3,\n  \"bathrooms\": 2,\n  \"area_sqm\": \"120.00\",\n  \"amenities\": [\n    \"Parking\",\n    \"Water\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "code": 201,
+          "status": "Created",
+          "header": [],
+          "body": "{\n  \"id\": \"<uuid>\",\n  \"status\": \"DRAFT\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "03 Managed list",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/my/?status=DRAFT",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/my/?status=DRAFT",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"count\": 1,\n  \"next\": null,\n  \"previous\": null,\n  \"results\": [\n    {\n      \"id\": \"<uuid>\",\n      \"status\": \"DRAFT\"\n    }\n  ]\n}"
+        }
+      ]
+    },
+    {
+      "name": "04 Private detail",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"id\": \"<uuid>\",\n  \"status\": \"DRAFT\",\n  \"owner_id\": \"<owner-uuid>\",\n  \"photos\": []\n}"
+        }
+      ]
+    },
+    {
+      "name": "05 Draft hidden publicly",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/{{listing_uuid}}/",
+        "description": "Expected 404. ",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 404",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/{{listing_uuid}}/",
+            "description": "Expected 404. ",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "code": 404,
+          "status": "Not Found",
+          "header": [],
+          "body": "{\n  \"detail\": \"No PropertyListing matches the given query.\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "06 Edit draft",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"description\": \"Reviewed by the owner before submission.\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Reviewed by the owner before submission.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"status\": \"DRAFT\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "07 PAUSE choose JPG/PNG photo",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/photos/",
+        "description": "Expected 201. Select a real readable JPG/PNG <=5 MB and <=20 megapixels. Do not manually set Content-Type.",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "image",
+              "type": "file",
+              "src": null
+            },
+            {
+              "key": "caption",
+              "type": "text",
+              "value": "Living room"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 201', () => pm.response.to.have.status(201));",
+              "if (pm.response.code === 201) pm.collectionVariables.set('photo_uuid', pm.response.json().id);"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 201",
+          "originalRequest": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/photos/",
+            "description": "Expected 201. Select a real readable JPG/PNG <=5 MB and <=20 megapixels. Do not manually set Content-Type.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "image",
+                  "type": "file",
+                  "src": null
+                },
+                {
+                  "key": "caption",
+                  "type": "text",
+                  "value": "Living room"
+                }
+              ]
+            }
+          },
+          "code": 201,
+          "status": "Created",
+          "header": [],
+          "body": "{\n  \"id\": \"<photo-uuid>\",\n  \"caption\": \"Living room\",\n  \"url\": \"<private-preview-route>\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "08 Private photo preview",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/photos/{{photo_uuid}}/file/",
+        "description": "Expected 200. Returns JPEG bytes, not JSON.",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/photos/{{photo_uuid}}/file/",
+            "description": "Expected 200. Returns JPEG bytes, not JSON.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "09 Submit complete draft",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/submit/",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/submit/",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"status\": \"PENDING\",\n  \"submitted_at\": \"<timestamp>\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "10 Pending edits forbidden",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/",
+        "description": "Expected 409. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"price\": \"100.00\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 409', () => pm.response.to.have.status(409));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 409",
+          "originalRequest": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/",
+            "description": "Expected 409. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price\": \"100.00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "code": 409,
+          "status": "Conflict",
+          "header": [],
+          "body": "{\n  \"detail\": \"Only draft or rejected listings can be edited. Archive and reopen published listings first.\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "11 Staff pending queue",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/staff/",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{staff_access}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/staff/",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staff_access}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"count\": 1,\n  \"next\": null,\n  \"previous\": null,\n  \"results\": [\n    {\n      \"status\": \"PENDING\"\n    }\n  ]\n}"
+        }
+      ]
+    },
+    {
+      "name": "12 Staff private detail",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/staff/{{listing_uuid}}/",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{staff_access}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/staff/{{listing_uuid}}/",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staff_access}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"status\": \"PENDING\",\n  \"address\": \"10 Example Street\",\n  \"reviews\": []\n}"
+        }
+      ]
+    },
+    {
+      "name": "13 Staff photo preview",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/staff/{{listing_uuid}}/photos/{{photo_uuid}}/file/",
+        "description": "Expected 200. Returns JPEG bytes, not JSON.",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{staff_access}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/staff/{{listing_uuid}}/photos/{{photo_uuid}}/file/",
+            "description": "Expected 200. Returns JPEG bytes, not JSON.",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staff_access}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "14 Approve publication",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/properties/staff/{{listing_uuid}}/review/",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{staff_access}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"decision\": \"APPROVED\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/properties/staff/{{listing_uuid}}/review/",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staff_access}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"decision\": \"APPROVED\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"status\": \"PUBLISHED\",\n  \"published_at\": \"<timestamp>\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "15 Public detail",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/{{listing_uuid}}/",
+        "description": "Expected 200. Private street address, owner IDs and review history must be absent.",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/{{listing_uuid}}/",
+            "description": "Expected 200. Private street address, owner IDs and review history must be absent.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"id\": \"<uuid>\",\n  \"title\": \"Three-bedroom apartment\",\n  \"price\": \"25000000.00\",\n  \"currency\": \"NGN\",\n  \"city\": \"Lagos\",\n  \"photos\": [\n    {\n      \"id\": \"<photo-uuid>\",\n      \"url\": \"<public-photo-route>\"\n    }\n  ]\n}"
+        }
+      ]
+    },
+    {
+      "name": "16 Public photo",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/media/{{photo_uuid}}/",
+        "description": "Expected 200. Returns image/jpeg, with private,no-store caching.",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/media/{{photo_uuid}}/",
+            "description": "Expected 200. Returns image/jpeg, with private,no-store caching.",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "17 Public search and filters",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/?listing_type=SALE&city=Lagos&currency=NGN&max_price=30000000&ordering=price",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/?listing_type=SALE&city=Lagos&currency=NGN&max_price=30000000&ordering=price",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"count\": 1,\n  \"next\": null,\n  \"previous\": null,\n  \"results\": [\n    {\n      \"title\": \"Three-bedroom apartment\"\n    }\n  ]\n}"
+        }
+      ]
+    },
+    {
+      "name": "18 Owner authorizes separate agent",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/properties/authorizations/",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"agent_id\": \"{{agent_uuid}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));",
+              "if (pm.response.code === 200) pm.collectionVariables.set('authorization_uuid', pm.response.json().id);"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/properties/authorizations/",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"agent_id\": \"{{agent_uuid}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"id\": \"<authorization-uuid>\",\n  \"owner_id\": \"<owner-uuid>\",\n  \"agent_id\": \"<agent-uuid>\",\n  \"is_active\": true\n}"
+        }
+      ]
+    },
+    {
+      "name": "19 List incoming/outgoing authorizations",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/authorizations/",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/authorizations/",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"count\": 1,\n  \"next\": null,\n  \"previous\": null,\n  \"results\": [\n    {\n      \"is_active\": true\n    }\n  ]\n}"
+        }
+      ]
+    },
+    {
+      "name": "20 Owner assigns agent",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/agent/",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"agent_id\": \"{{agent_uuid}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/agent/",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"agent_id\": \"{{agent_uuid}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"agent_id\": \"<agent-uuid>\",\n  \"status\": \"PUBLISHED\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "21 Agent creates authorized rental draft",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/properties/my/",
+        "description": "Expected 201. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{agent_access}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Rental apartment\",\n  \"description\": \"Bright apartment with parking.\",\n  \"listing_type\": \"RENT\",\n  \"property_type\": \"APARTMENT\",\n  \"price\": \"2500000.00\",\n  \"currency\": \"NGN\",\n  \"rent_period\": \"YEARLY\",\n  \"address\": \"10 Example Street\",\n  \"city\": \"Lagos\",\n  \"state\": \"Lagos\",\n  \"country\": \"Nigeria\",\n  \"bedrooms\": 3,\n  \"bathrooms\": 2,\n  \"area_sqm\": \"120.00\",\n  \"amenities\": [\n    \"Parking\",\n    \"Water\"\n  ],\n  \"owner_id\": \"{{owner_uuid}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 201', () => pm.response.to.have.status(201));",
+              "if (pm.response.code === 201) pm.collectionVariables.set('agent_listing_uuid', pm.response.json().id);"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 201",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/properties/my/",
+            "description": "Expected 201. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{agent_access}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Rental apartment\",\n  \"description\": \"Bright apartment with parking.\",\n  \"listing_type\": \"RENT\",\n  \"property_type\": \"APARTMENT\",\n  \"price\": \"2500000.00\",\n  \"currency\": \"NGN\",\n  \"rent_period\": \"YEARLY\",\n  \"address\": \"10 Example Street\",\n  \"city\": \"Lagos\",\n  \"state\": \"Lagos\",\n  \"country\": \"Nigeria\",\n  \"bedrooms\": 3,\n  \"bathrooms\": 2,\n  \"area_sqm\": \"120.00\",\n  \"amenities\": [\n    \"Parking\",\n    \"Water\"\n  ],\n  \"owner_id\": \"{{owner_uuid}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "code": 201,
+          "status": "Created",
+          "header": [],
+          "body": "{\n  \"id\": \"<agent-listing-uuid>\",\n  \"status\": \"DRAFT\",\n  \"owner_id\": \"<owner-uuid>\",\n  \"agent_id\": \"<agent-uuid>\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "22 Owner revokes authorization",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/authorizations/{{authorization_uuid}}/",
+        "description": "Expected 204. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 204', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 204",
+          "originalRequest": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/authorizations/{{authorization_uuid}}/",
+            "description": "Expected 204. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "code": 204,
+          "status": "No Content",
+          "header": [],
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "23 Revoked agent cannot read delegated draft",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/my/{{agent_listing_uuid}}/",
+        "description": "Expected 404. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{agent_access}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 404",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/my/{{agent_listing_uuid}}/",
+            "description": "Expected 404. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{agent_access}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "code": 404,
+          "status": "Not Found",
+          "header": [],
+          "body": "{\n  \"detail\": \"No PropertyListing matches the given query.\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "24 Owner removes assigned agent",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/agent/",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"agent_id\": null\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/agent/",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"agent_id\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"agent_id\": null\n}"
+        }
+      ]
+    },
+    {
+      "name": "25 Staff takedown with reason",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/properties/staff/{{listing_uuid}}/archive/",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{staff_access}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"reason\": \"Correct the marketing description.\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/properties/staff/{{listing_uuid}}/archive/",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staff_access}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"Correct the marketing description.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"status\": \"ARCHIVED\",\n  \"archived_reason\": \"Correct the marketing description.\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "26 Archived photo no longer public",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/media/{{photo_uuid}}/",
+        "description": "Expected 404. ",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 404', () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 404",
+          "originalRequest": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/media/{{photo_uuid}}/",
+            "description": "Expected 404. ",
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "code": 404,
+          "status": "Not Found",
+          "header": [],
+          "body": "{\n  \"detail\": \"No PropertyPhoto matches the given query.\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "27 Owner reopens as draft",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/reopen/",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/reopen/",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"status\": \"DRAFT\",\n  \"published_at\": null,\n  \"reviews\": [\n    {\n      \"decision\": \"PUBLISHED\"\n    },\n    {\n      \"decision\": \"ARCHIVED\"\n    }\n  ]\n}"
+        }
+      ]
+    },
+    {
+      "name": "28 Submit again",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/submit/",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/submit/",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"status\": \"PENDING\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "29 Reject with explanation",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{base_url}}/api/v1/properties/staff/{{listing_uuid}}/review/",
+        "description": "Expected 200. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{staff_access}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"decision\": \"REJECTED\",\n  \"reason\": \"Please provide a more detailed description.\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 200', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 200",
+          "originalRequest": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/v1/properties/staff/{{listing_uuid}}/review/",
+            "description": "Expected 200. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{staff_access}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"decision\": \"REJECTED\",\n  \"reason\": \"Please provide a more detailed description.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "code": 200,
+          "status": "OK",
+          "header": [],
+          "body": "{\n  \"status\": \"REJECTED\",\n  \"rejection_reason\": \"Please provide a more detailed description.\"\n}"
+        }
+      ]
+    },
+    {
+      "name": "30 Delete editable photo",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/photos/{{photo_uuid}}/",
+        "description": "Expected 204. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 204', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 204",
+          "originalRequest": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/photos/{{photo_uuid}}/",
+            "description": "Expected 204. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "code": 204,
+          "status": "No Content",
+          "header": [],
+          "body": ""
+        }
+      ]
+    },
+    {
+      "name": "31 Owner archives without hard deletion",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/",
+        "description": "Expected 204. ",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{owner_access}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Verify the response and save generated record IDs for subsequent requests.",
+              "pm.test('Expected HTTP 204', () => pm.response.to.have.status(204));"
+            ]
+          }
+        }
+      ],
+      "response": [
+        {
+          "name": "Expected 204",
+          "originalRequest": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{base_url}}/api/v1/properties/my/{{listing_uuid}}/",
+            "description": "Expected 204. ",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{owner_access}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "code": 204,
+          "status": "No Content",
+          "header": [],
+          "body": ""
+        }
+      ]
+    }
+  ]
+}

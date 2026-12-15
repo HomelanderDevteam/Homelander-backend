@@ -67,8 +67,9 @@ THIRD_PARTY_APPS = [
 LOCAL_APPS = [
     "apps.accounts",
     "apps.waitlist",
+    "apps.properties",
     # Next features go here, one app each:
-    # "apps.kyc", "apps.properties", "apps.verification",
+    # "apps.kyc", "apps.verification",
     # "apps.chat", "apps.payments", "apps.commissions", "apps.audit",
 ]
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS 
@@ -150,6 +151,7 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 20,
     "DEFAULT_THROTTLE_RATES": {
+        "property_upload": "30/hour",
         "email_verification": "5/hour",
         "password_reset": "5/hour",
         "email_confirm": "20/hour",
@@ -179,13 +181,43 @@ SIMPLE_JWT = {
 SPECTACULAR_SETTINGS = {
     # Role creation accepts a subset; give it a distinct schema enum name.
     "ENUM_NAME_OVERRIDES": {
+        "IdentityStatusEnum": [("PENDING", "Pending"), ("APPROVED", "Approved"), ("REJECTED", "Rejected")],
+        "ListingStatusEnum": [("DRAFT", "Draft"), ("PENDING", "Pending review"), ("PUBLISHED", "Published"), ("REJECTED", "Rejected"), ("ARCHIVED", "Archived")],
+        "ApprovalDecisionEnum": [("APPROVED", "APPROVED"), ("REJECTED", "REJECTED")],
+        "PropertyReviewDecisionEnum": [("PUBLISHED", "Published"), ("REJECTED", "Rejected"), ("ARCHIVED", "Archived")],
         "AccountRoleCategoryEnum": [("MARKETPLACE", "Marketplace"), ("OPERATIONAL", "Operational"), ("CUSTOM", "Custom")],
         "CreatableRoleCategoryEnum": [("CUSTOM", "Custom"), ("OPERATIONAL", "Operational")],
     },
     "TITLE": "HomeLander API",
-    "DESCRIPTION": "Backend API for the HomeLander property platform.",
+    "DESCRIPTION": (
+        "Complete HomeLander backend: email/Google authentication, verification and password recovery, "
+        "profiles and sessions, account administration, scoped RBAC, private KYC, owner/agent applications, "
+        "property listings and delegated agents, staff moderation, audit history, and waitlist.\n\n"
+        "**Start:** register → verify email → log in → complete KYC → obtain owner/agent approval. "
+        "Property drafts require staff approval before publication.\n\n"
+        "**Postman/native:** omit Origin, clear browser auth cookies, obtain tokens from login, and "
+        "use Authorize → bearerAuth with the access token (no Bearer prefix).\n\n"
+        "**Browser/Swagger:** same-origin login may create HttpOnly cookies instead of returning token JSON. "
+        "GET /api/v1/auth/csrf/ first; unsafe browser/cookie requests require X-CSRFToken. "
+        "This hosted Swagger UI includes Django's same-origin CSRF handling.\n\n"
+        "Examples contain dummy data. Replace UUIDs and email-link tokens. Login/session changes can "
+        "revoke old tokens. Local development prints emails in the server terminal; production needs SMTP."
+    ),
     "VERSION": "0.1.0",
     "SERVE_INCLUDE_SCHEMA": False,
+    # Documentation stays readable even if a browser retains an expired login cookie.
+    "SERVE_AUTHENTICATION": [],
+    "POSTPROCESSING_HOOKS": [
+        "drf_spectacular.hooks.postprocess_schema_enums",
+        "common.openapi.enrich_schema",
+    ],
+    "SWAGGER_UI_SETTINGS": {
+        "deepLinking": True,
+        "persistAuthorization": False,
+        "displayRequestDuration": True,
+        "filter": True,
+        "docExpansion": "none",
+    },
     "COMPONENT_SPLIT_REQUEST": True,
     "SCHEMA_PATH_PREFIX": r"/api/v1",
 }

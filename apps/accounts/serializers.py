@@ -605,6 +605,11 @@ class KYCSubmissionSerializer(serializers.ModelSerializer):
                 for d in obj.documents.all()]
 
 
+class KYCNotSubmittedSerializer(serializers.Serializer):
+    """Document the smaller response returned before an account has submitted any KYC."""
+    status = serializers.ChoiceField(choices=["NOT_SUBMITTED"], read_only=True)
+
+
 # Accept only terminal decisions, requiring an explanation for rejection.
 class KYCReviewSerializer(serializers.Serializer):
     decision = serializers.ChoiceField(

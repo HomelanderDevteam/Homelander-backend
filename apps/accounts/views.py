@@ -1,7 +1,7 @@
 
 from django.middleware.csrf import get_token
 from django.db.models import Count
-from drf_spectacular.utils import OpenApiResponse, extend_schema
+from drf_spectacular.utils import OpenApiResponse, extend_schema, PolymorphicProxySerializer
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -48,6 +48,7 @@ from .serializers import (
     UserRoleUpdateSerializer,
     UserSerializer,
     KYCSubmissionSerializer,
+    KYCNotSubmittedSerializer,
     KYCSubmitSerializer,
 )
 
@@ -303,7 +304,10 @@ class KYCView(APIView):
     parser_classes = [MultiPartParser, FormParser]
 
     # Return the authenticated user's profile or latest KYC status.
-    @extend_schema(responses={200: KYCSubmissionSerializer}, tags=TAG,
+    @extend_schema(responses={200: PolymorphicProxySerializer(
+        component_name="KYCStatusResponse", serializers=[KYCSubmissionSerializer, KYCNotSubmittedSerializer],
+        resource_type_field_name=None,
+    )}, tags=TAG,
                    summary="Get my latest KYC submission",
                    description="Returns status NOT_SUBMITTED if the user has never submitted.")
     def get(self, request):
